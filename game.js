@@ -117,6 +117,7 @@
       this.pointerY = 0;
       this.pointerDown = false;
       this.keys = new Set();
+      this.justPressed = new Set();
 
       this._bindEvents(onTogglePause, onToggleMute);
     }
@@ -147,6 +148,9 @@
       window.addEventListener("keydown", (e) => {
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", " "].includes(e.key) || e.code === "Space") {
           e.preventDefault();
+        }
+        if (!this.keys.has(e.code)) {
+          this.justPressed.add(e.code);
         }
         this.keys.add(e.code);
         if (e.code === "KeyP" || e.code === "Escape") {
@@ -187,6 +191,12 @@
 
     isKeeperDown() {
       return this.keys.has("ArrowDown") || this.keys.has("KeyS");
+    }
+
+    consumeInteract() {
+      const pressed = this.justPressed.has("KeyE");
+      this.justPressed.delete("KeyE");
+      return pressed;
     }
 
     isInteractPressed() {
@@ -592,9 +602,12 @@
       this._drawShips(ctx, state.ships, time);
       this._drawFog(ctx, w, time, state.wave);
       this._drawBeam(ctx, state, w, h);
-      this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam, time);
+      this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam, time, state);
       if (state.keeper) {
         this._drawKeeper(ctx, state.keeper, time);
+      }
+      if (state.nearbyInteractable && state.mode === "playing") {
+        this._drawInteractPrompt(ctx, state.nearbyInteractable, state.lampX, horizonY + 18, time);
       }
       this._drawParticles(ctx, state.particles);
       this._drawFloatingTexts(ctx, state.floatingTexts);
@@ -905,7 +918,7 @@
       ctx.restore();
     }
 
-    _drawLighthouse(ctx, lampX, lampY, horizonY, highBeam, time = 0) {
+    _drawLighthouse(ctx, lampX, lampY, horizonY, highBeam, time = 0, state = null) {
       const baseY = horizonY + 18;
       ctx.save();
 
@@ -1017,12 +1030,15 @@
       ctx.fillStyle = "#b55d35";
       ctx.fillRect(genX + 20, genY - 13, 9, 13);
       // Exhaust pipe & pulsing power light
+      const genOn = state ? state.generatorActive : true;
       ctx.fillStyle = "#627487";
       ctx.fillRect(genX + 28, genY - 34, 3, 12);
-      const genLight = 0.55 + 0.45 * Math.sin(time * 5);
-      ctx.fillStyle = `rgba(87, 209, 165, ${genLight.toFixed(3)})`;
+      const genLight = genOn ? 0.65 + 0.35 * Math.sin(time * 7) : 0.25;
+      ctx.fillStyle = genOn
+        ? `rgba(87, 209, 165, ${genLight.toFixed(3)})`
+        : `rgba(240, 101, 87, ${genLight.toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(genX + 18, genY - 18, 2.2, 0, Math.PI * 2);
+      ctx.arc(genX + 18, genY - 18, genOn ? 2.6 : 2.1, 0, Math.PI * 2);
       ctx.fill();
 
       // 7. Repair Station Workshop (Right side of island)
@@ -1038,13 +1054,19 @@
       ctx.lineTo(repX + 50, repY - 24);
       ctx.closePath();
       ctx.fill();
-      // Workshop door
-      ctx.fillStyle = "#291f19";
+      // Workshop door (open/closed state)
+      const repOpen = state ? state.repairDoorOpen : false;
+      ctx.fillStyle = repOpen ? "#12100e" : "#291f19";
       ctx.fillRect(repX + 8, repY - 16, 11, 16);
-      ctx.fillStyle = "#d9b36a";
-      ctx.beginPath();
-      ctx.arc(repX + 16, repY - 8, 1.3, 0, Math.PI * 2);
-      ctx.fill();
+      if (repOpen) {
+        ctx.fillStyle = "rgba(255, 217, 125, 0.32)";
+        ctx.fillRect(repX + 9, repY - 15, 9, 15);
+      } else {
+        ctx.fillStyle = "#d9b36a";
+        ctx.beginPath();
+        ctx.arc(repX + 16, repY - 8, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
       // Warm lit workshop window
       ctx.fillStyle = "#ffd97d";
       ctx.fillRect(repX + 26, repY - 16, 12, 9);
@@ -1060,6 +1082,19 @@
       ctx.beginPath();
       ctx.arc(postX + 1, baseY - 23, 2.8, 0, Math.PI * 2);
       ctx.fill();
+
+      // Collectable supply materials crate on the island terrace (when available)
+      if (!state || state.materialsAvailable) {
+        const mx = lampX - 88;
+        const my = baseY + 2;
+        ctx.fillStyle = "#785334";
+        ctx.strokeStyle = "#ffd97d";
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(mx - 6, my - 9, 12, 9);
+        ctx.strokeRect(mx - 6, my - 9, 12, 9);
+        ctx.fillStyle = "#4a311d";
+        ctx.fillRect(mx - 6, my - 5, 12, 1.5);
+      }
 
       // 8. Lighthouse Stone Foundation
       ctx.fillStyle = "#3a4a5c";
@@ -1093,11 +1128,18 @@
       ctx.closePath();
       ctx.fill();
 
-      // Lighthouse Entrance Door & Window
-      ctx.fillStyle = "#2b3847";
+      // Lighthouse Entrance Door (open/closed state) & Window
+      const lhOpen = state ? state.lighthouseDoorOpen : false;
+      ctx.fillStyle = lhOpen ? "#0f151d" : "#2b3847";
       ctx.beginPath();
       ctx.roundRect(lampX - 5, baseY - 23, 10, 13, [4, 4, 0, 0]);
       ctx.fill();
+      if (lhOpen) {
+        ctx.fillStyle = "rgba(255, 217, 125, 0.35)";
+        ctx.beginPath();
+        ctx.roundRect(lampX - 4, baseY - 22, 8, 12, [3, 3, 0, 0]);
+        ctx.fill();
+      }
       ctx.fillStyle = "#ffd97d";
       ctx.fillRect(lampX - 3.5, baseY - 58, 7, 9);
 
@@ -1129,6 +1171,40 @@
       ctx.arc(lampX, lampY, coreR, 0, Math.PI * 2);
       ctx.fill();
 
+      ctx.restore();
+    }
+
+    _drawInteractPrompt(ctx, item, lampX, baseY, time) {
+      const ix = lampX + item.offsetX;
+      const iy = baseY - 46 + Math.sin(time * 4.5) * 2.5;
+      const label = `[E] ${item.prompt}`;
+
+      ctx.save();
+      ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
+      const tw = ctx.measureText(label).width;
+      const pw = tw + 18;
+      const ph = 24;
+
+      // Subtle glowing target ring on ground
+      ctx.strokeStyle = "rgba(255, 217, 125, 0.65)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(ix, baseY - 4, 15, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Floating contextual prompt pill
+      ctx.fillStyle = "rgba(8, 18, 34, 0.92)";
+      ctx.strokeStyle = "rgba(255, 217, 125, 0.85)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(ix - pw / 2, iy - ph / 2, pw, ph, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffe699";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, ix, iy + 0.5);
       ctx.restore();
     }
 
@@ -1402,6 +1478,14 @@
         shake: 0,
         shipSpawnTimer: 1.4,
         oilSpawnTimer: 9.5,
+        mode: "menu",
+        materials: 0,
+        materialsAvailable: true,
+        materialsRespawnTimer: 0,
+        generatorActive: true,
+        lighthouseDoorOpen: false,
+        repairDoorOpen: false,
+        nearbyInteractable: null,
         keeper: new Keeper(w * CONFIG.LIGHTHOUSE_X_RATIO, horizonY + 18),
         ships: [],
         reefs: this._generateReefs(w, h, horizonY, 3),
@@ -1647,6 +1731,113 @@
       const w = this.renderer.width;
 
       const horizonY = this.renderer.height * CONFIG.HORIZON_RATIO;
+      s.mode = this.mode;
+      const interactJustPressed = this.mode === "playing" && this.input.consumeInteract();
+      let didInteract = false;
+
+      // Respawn beach materials crate periodically after collection
+      if (!s.materialsAvailable && this.mode === "playing") {
+        s.materialsRespawnTimer -= dt;
+        if (s.materialsRespawnTimer <= 0) {
+          s.materialsAvailable = true;
+        }
+      }
+
+      // Build list of island interactables and find the closest one within valid range
+      s.nearbyInteractable = null;
+      if (this.mode === "playing" && s.keeper) {
+        const interactables = [
+          {
+            id: "generator",
+            offsetX: -49,
+            range: 28,
+            prompt: s.generatorActive ? "Boost Generator (+Oil)" : "Activate Generator",
+          },
+          {
+            id: "lighthouse_door",
+            offsetX: 0,
+            range: 24,
+            prompt: s.lighthouseDoorOpen ? "Close Lighthouse Door" : "Open Lighthouse Door",
+          },
+          {
+            id: "repair_station",
+            offsetX: 46,
+            range: 30,
+            prompt: s.repairDoorOpen ? "Repair Station" : "Open Workshop Door",
+          },
+          {
+            id: "lantern",
+            offsetX: 83,
+            range: 24,
+            prompt: "Inspect Lantern Post",
+          },
+        ];
+        if (s.materialsAvailable) {
+          interactables.push({
+            id: "materials",
+            offsetX: -88,
+            range: 24,
+            prompt: "Collect Materials",
+          });
+        }
+
+        let best = null;
+        let bestDist = Infinity;
+        for (const item of interactables) {
+          const dist = Math.abs(s.keeper.offsetX - item.offsetX);
+          if (dist <= item.range && dist < bestDist) {
+            best = item;
+            bestDist = dist;
+          }
+        }
+        s.nearbyInteractable = best;
+
+        if (interactJustPressed && best) {
+          didInteract = true;
+          const fx = s.lampX + best.offsetX;
+          const fy = horizonY - 12;
+          if (best.id === "generator") {
+            s.generatorActive = true;
+            s.oil = Math.min(CONFIG.MAX_OIL, s.oil + 20);
+            this.audio.playOilPickup();
+            this._spawnBurst(fx, fy, 10, "#57d1a5", 80, 30);
+            s.floatingTexts.push(new FloatingText(fx, fy - 18, "GENERATOR +20% OIL", "#57d1a5"));
+          } else if (best.id === "lighthouse_door") {
+            s.lighthouseDoorOpen = !s.lighthouseDoorOpen;
+            this.audio.playShipSafe();
+            s.floatingTexts.push(
+              new FloatingText(fx, fy - 18, s.lighthouseDoorOpen ? "DOOR OPENED" : "DOOR CLOSED", "#ffd97d")
+            );
+          } else if (best.id === "repair_station") {
+            if (!s.repairDoorOpen) {
+              s.repairDoorOpen = true;
+              this.audio.playShipSafe();
+              s.floatingTexts.push(new FloatingText(fx, fy - 18, "WORKSHOP OPEN", "#ffd97d"));
+            } else if (s.materials > 0) {
+              s.materials--;
+              s.score += 75;
+              this.audio.playShipGuided();
+              this._spawnBurst(fx, fy, 12, "#ffe699", 95, 60);
+              s.floatingTexts.push(new FloatingText(fx, fy - 18, "REPAIRED! +75", "#57d1a5"));
+            } else {
+              s.repairDoorOpen = false;
+              s.floatingTexts.push(new FloatingText(fx, fy - 18, "NEED MATERIALS", "#ff9c92"));
+            }
+          } else if (best.id === "materials") {
+            s.materials++;
+            s.materialsAvailable = false;
+            s.materialsRespawnTimer = 18;
+            s.score += 30;
+            this.audio.playOilPickup();
+            this._spawnBurst(fx, fy + 16, 10, "#ffd97d", 70, 50);
+            s.floatingTexts.push(new FloatingText(fx, fy - 10, "+1 MATERIAL", "#ffd97d"));
+          } else if (best.id === "lantern") {
+            this.audio.playShipSafe();
+            s.floatingTexts.push(new FloatingText(fx, fy - 18, "LANTERN OK", "#ffe699"));
+          }
+        }
+      }
+
       if (s.keeper) {
         const moveX = (this.input.isKeeperRight() ? 1 : 0) - (this.input.isKeeperLeft() ? 1 : 0);
         const moveY = (this.input.isKeeperDown() ? 1 : 0) - (this.input.isKeeperUp() ? 1 : 0);
@@ -1656,7 +1847,7 @@
           horizonY + 18,
           this.mode === "playing" ? moveX : 0,
           this.mode === "playing" ? moveY : 0,
-          this.mode === "playing" && this.input.isInteractPressed(),
+          didInteract,
           this.mode === "playing" && this.input.isRepairPressed(),
           this.mode === "menu"
         );
