@@ -2027,7 +2027,7 @@
             s.floatingTexts.push(new FloatingText(rx, ry - 20, `${target.name.toUpperCase()} RESTORED!`, "#57d1a5"));
 
             const allFixed = Object.values(s.restoration).every((c) => c.fixed);
-            if (allFixed && s.wave === 1 && this.ui.screenLevelComplete) {
+            if (allFixed && s.wave <= 2 && this.ui.screenLevelComplete) {
               this._saveBestScore(s.score);
               this.mode = "paused";
               if (this.ui.completeScore) this.ui.completeScore.textContent = s.score;
