@@ -30,7 +30,10 @@
   class AudioSystem {
     constructor() {
       this.ctx = null;
+      this.master = null;
+      this.volume = 0.7;
       this.muted = false;
+      this.ambienceStarted = false;
     }
 
     unlock() {
@@ -38,15 +41,58 @@
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
           this.ctx = new AudioCtx();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = this.muted ? 0 : this.volume;
+          this.master.connect(this.ctx.destination);
         }
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
       }
+      if (this.ctx && !this.ambienceStarted) {
+        this._startAmbience();
+      }
+    }
+
+    _startAmbience() {
+      if (!this.ctx || !this.master) return;
+      this.ambienceStarted = true;
+      // Gentle looping ocean/wind filtered noise buffer
+      const length = this.ctx.sampleRate * 2;
+      const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 340;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0.045;
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      noise.start();
+    }
+
+    setVolume(v) {
+      this.volume = Math.max(0, Math.min(1, v));
+      if (this.master && !this.muted) {
+        this.master.gain.value = this.volume;
+      }
     }
 
     toggleMute() {
       this.muted = !this.muted;
+      if (this.master) {
+        this.master.gain.value = this.muted ? 0 : this.volume;
+      }
       return this.muted;
     }
 
@@ -64,9 +110,18 @@
       gain.gain.linearRampToValueAtTime(volume, now + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.master || this.ctx.destination);
       osc.start(now);
       osc.stop(now + duration + 0.02);
+    }
+
+    playClick() {
+      this._playTone(520, 420, 0.06, "sine", 0.06);
+    }
+
+    playThunder() {
+      this._playTone(85, 34, 0.75, "sawtooth", 0.11);
+      this._playTone(62, 28, 0.9, "triangle", 0.12, 0.08);
     }
 
     playStart() {
@@ -2326,6 +2381,7 @@
             const hy = horizonY + 8;
             s.lightningFlash = 0.9;
             s.shake = Math.max(s.shake, 6);
+            this.audio.playThunder();
             this._spawnBurst(hx, hy, 14, "#ffe066", 120, 90);
             const dist = Math.abs(s.keeper.offsetX - hz.offsetX);
             if (dist <= hz.radius && s.invulnTimer <= 0) {
