@@ -612,6 +612,9 @@
       if (state.nearbyInteractable && state.mode === "playing") {
         this._drawInteractPrompt(ctx, state.nearbyInteractable, state.lampX, horizonY + 18, time);
       }
+      if (state.activeRepairTarget && state.mode === "playing") {
+        this._drawRepairBar(ctx, state.activeRepairTarget, state.lampX, horizonY + 18);
+      }
       this._drawParticles(ctx, state.particles);
       this._drawFloatingTexts(ctx, state.floatingTexts);
       if (state.wave >= 2) {
@@ -1215,6 +1218,27 @@
       }
     }
 
+    _drawRepairBar(ctx, target, lampX, baseY) {
+      const bx = lampX + target.offsetX;
+      const by = baseY - 62;
+      const bw = 64;
+      const bh = 8;
+      ctx.save();
+      ctx.fillStyle = "rgba(6, 14, 28, 0.9)";
+      ctx.strokeStyle = "rgba(255, 217, 125, 0.85)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(bx - bw / 2, by, bw, bh, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#57d1a5";
+      ctx.beginPath();
+      ctx.roundRect(bx - bw / 2 + 1, by + 1, (bw - 2) * Math.max(0, Math.min(1, target.progress)), bh - 2, 3);
+      ctx.fill();
+      ctx.restore();
+    }
+
     _drawInteractPrompt(ctx, item, lampX, baseY, time) {
       const ix = lampX + item.offsetX;
       const iy = baseY - 46 + Math.sin(time * 4.5) * 2.5;
@@ -1450,6 +1474,7 @@
         wave: document.getElementById("hud-wave"),
         oilFill: document.getElementById("hud-oil-fill"),
         oilText: document.getElementById("hud-oil-text"),
+        restore: document.getElementById("hud-restore"),
         invTools: document.getElementById("inv-tools"),
         invElec: document.getElementById("inv-elec"),
         invParts: document.getElementById("inv-parts"),
@@ -1533,6 +1558,12 @@
         generatorActive: true,
         lighthouseDoorOpen: false,
         repairDoorOpen: false,
+        restoration: {
+          generator: { name: "Generator", offsetX: -49, progress: 0, fixed: false, reward: 120 },
+          tower: { name: "Lighthouse Lamp", offsetX: 0, progress: 0, fixed: false, reward: 150 },
+          workshop: { name: "Repair Station", offsetX: 46, progress: 0, fixed: false, reward: 120 },
+        },
+        activeRepairTarget: null,
         nearbyInteractable: null,
         keeper: new Keeper(w * CONFIG.LIGHTHOUSE_X_RATIO, horizonY + 18),
         ships: [],
@@ -1772,6 +1803,11 @@
       this.ui.oilFill.style.width = `${pct}%`;
       this.ui.oilFill.classList.toggle("low", pct <= 25);
       this.ui.oilText.textContent = `${pct}%`;
+      if (this.ui.restore && s.restoration) {
+        const list = Object.values(s.restoration);
+        const total = list.reduce((sum, item) => sum + (item.fixed ? 1 : item.progress), 0);
+        this.ui.restore.textContent = `${Math.round((total / list.length) * 100)}%`;
+      }
       if (this.ui.invTools && s.inventory) {
         this.ui.invTools.textContent = s.inventory.tools;
         this.ui.invElec.textContent = s.inventory.elec;
@@ -1889,6 +1925,40 @@
           } else if (best.id === "lantern") {
             this.audio.playShipSafe();
             s.floatingTexts.push(new FloatingText(fx, fy - 18, "LANTERN OK", "#ffe699"));
+          }
+        }
+      }
+
+      // Lighthouse Restoration Mechanic: hold [R] near any damaged component to repair
+      s.activeRepairTarget = null;
+      if (this.mode === "playing" && s.keeper && s.restoration) {
+        const holdingRepair = this.input.isRepairPressed();
+        let target = null;
+        for (const comp of Object.values(s.restoration)) {
+          if (!comp.fixed && Math.abs(s.keeper.offsetX - comp.offsetX) <= 32) {
+            target = comp;
+            break;
+          }
+        }
+        if (target && holdingRepair) {
+          s.activeRepairTarget = target;
+          target.progress = Math.min(1, target.progress + dt * 0.45);
+          if (target.progress >= 1) {
+            target.fixed = true;
+            s.score += target.reward;
+            s.oil = Math.min(CONFIG.MAX_OIL, s.oil + 25);
+            if (target.name === "Repair Station" && s.hull < CONFIG.MAX_HULL) {
+              s.hull++;
+              this._renderHullIcons();
+            }
+            if (target.name === "Generator") {
+              s.generatorActive = true;
+            }
+            const rx = s.lampX + target.offsetX;
+            const ry = horizonY - 14;
+            this.audio.playShipGuided();
+            this._spawnBurst(rx, ry, 16, "#57d1a5", 110, 50);
+            s.floatingTexts.push(new FloatingText(rx, ry - 20, `${target.name.toUpperCase()} RESTORED!`, "#57d1a5"));
           }
         }
       }
