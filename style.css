@@ -530,6 +530,28 @@ body {
   font-weight: 700;
 }
 
+@media (max-width: 1120px) {
+  .hud {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .hud-pill,
+  .oil-meter {
+    padding: 6px 10px;
+  }
+
+  .oil-track {
+    width: 96px;
+  }
+
+  .objective-bar {
+    top: auto;
+    bottom: 14px;
+  }
+}
+
 @media (max-width: 720px) {
   .hud {
     flex-wrap: wrap;
