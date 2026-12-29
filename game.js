@@ -1534,6 +1534,10 @@
         screenPause: document.getElementById("screen-pause"),
         screenGameOver: document.getElementById("screen-gameover"),
         screenLevelComplete: document.getElementById("screen-levelcomplete"),
+        screenVictory: document.getElementById("screen-victory"),
+        victoryScore: document.getElementById("victory-score"),
+        victorySaved: document.getElementById("victory-saved"),
+        victoryBest: document.getElementById("victory-best"),
         completeScore: document.getElementById("complete-score"),
         completeSaved: document.getElementById("complete-saved"),
         startBest: document.getElementById("start-best"),
@@ -1665,6 +1669,8 @@
       document.getElementById("btn-gameover-menu").addEventListener("click", () => this.showMainMenu());
       document.getElementById("btn-next-level").addEventListener("click", () => this.startGame(this.state.wave + 1));
       document.getElementById("btn-complete-menu").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-victory-replay").addEventListener("click", () => this.startGame(1));
+      document.getElementById("btn-victory-menu").addEventListener("click", () => this.showMainMenu());
 
       document.querySelectorAll(".level-tile").forEach((tile) => {
         tile.addEventListener("click", () => {
@@ -1683,6 +1689,7 @@
       this.ui.screenPause.classList.add("hidden");
       this.ui.screenGameOver.classList.add("hidden");
       if (this.ui.screenLevelComplete) this.ui.screenLevelComplete.classList.add("hidden");
+      if (this.ui.screenVictory) this.ui.screenVictory.classList.add("hidden");
     }
 
     _showOverlay(el) {
@@ -2027,12 +2034,21 @@
             s.floatingTexts.push(new FloatingText(rx, ry - 20, `${target.name.toUpperCase()} RESTORED!`, "#57d1a5"));
 
             const allFixed = Object.values(s.restoration).every((c) => c.fixed);
-            if (allFixed && s.wave <= 3 && this.ui.screenLevelComplete) {
+            if (allFixed) {
               this._saveBestScore(s.score);
               this.mode = "paused";
-              if (this.ui.completeScore) this.ui.completeScore.textContent = s.score;
-              if (this.ui.completeSaved) this.ui.completeSaved.textContent = s.savedCount;
-              this._showOverlay(this.ui.screenLevelComplete);
+              if (s.wave >= 4 && this.ui.screenVictory) {
+                this.audio.playWaveUp();
+                this._spawnBurst(s.lampX, s.lampY, 28, "#ffe699", 180, 40);
+                if (this.ui.victoryScore) this.ui.victoryScore.textContent = s.score;
+                if (this.ui.victorySaved) this.ui.victorySaved.textContent = s.savedCount;
+                if (this.ui.victoryBest) this.ui.victoryBest.textContent = this.bestScore;
+                this._showOverlay(this.ui.screenVictory);
+              } else if (this.ui.screenLevelComplete) {
+                if (this.ui.completeScore) this.ui.completeScore.textContent = s.score;
+                if (this.ui.completeSaved) this.ui.completeSaved.textContent = s.savedCount;
+                this._showOverlay(this.ui.screenLevelComplete);
+              }
             }
           }
         }
