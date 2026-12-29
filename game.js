@@ -1515,6 +1515,8 @@
         score: document.getElementById("hud-score"),
         saved: document.getElementById("hud-saved"),
         wave: document.getElementById("hud-wave"),
+        timer: document.getElementById("hud-timer"),
+        objective: document.getElementById("hud-objective"),
         oilFill: document.getElementById("hud-oil-fill"),
         oilText: document.getElementById("hud-oil-text"),
         restore: document.getElementById("hud-restore"),
@@ -1847,6 +1849,16 @@
       this.ui.score.textContent = s.score;
       this.ui.saved.textContent = s.savedCount;
       this.ui.wave.textContent = s.wave;
+      if (this.ui.timer) {
+        const rem = Math.max(0, Math.ceil(CONFIG.WAVE_DURATION_SEC - s.waveTimer));
+        this.ui.timer.textContent = `${rem}s`;
+      }
+      if (this.ui.objective && s.restoration) {
+        const nextComp = Object.values(s.restoration).find((c) => !c.fixed);
+        this.ui.objective.textContent = nextComp
+          ? `Objective: Hold [R] near ${nextComp.name} (${Math.round(nextComp.progress * 100)}%)`
+          : "Objective: All Systems Restored — Guide Ships!";
+      }
       const pct = Math.round((s.oil / CONFIG.MAX_OIL) * 100);
       this.ui.oilFill.style.width = `${pct}%`;
       this.ui.oilFill.classList.toggle("low", pct <= 25);
