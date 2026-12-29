@@ -1,0 +1,1199 @@
+(() => {
+  "use strict";
+
+  const CONFIG = {
+    STORAGE_KEY: "lighthouse_keeper_best_score_v1",
+    MAX_HULL: 3,
+    MAX_OIL: 100,
+    OIL_DRAIN_PER_SEC: 18,
+    OIL_REGEN_PER_SEC: 4.5,
+    NORMAL_BEAM_HALF_ANGLE: 0.145,
+    HIGH_BEAM_HALF_ANGLE: 0.225,
+    NORMAL_BEAM_LENGTH_FACTOR: 0.92,
+    HIGH_BEAM_LENGTH_FACTOR: 1.08,
+    KEYBOARD_TURN_SPEED: 1.75,
+    BEAM_SMOOTHING: 10.5,
+    WAVE_DURATION_SEC: 24,
+    HORIZON_RATIO: 0.42,
+    LIGHTHOUSE_X_RATIO: 0.5,
+    SHIP_GUIDE_RATE: 0.72,
+    SHIP_HIGH_GUIDE_RATE: 1.35,
+    SHIP_SAFE_SCORE: 100,
+    OIL_PICKUP_AMOUNT: 30,
+    OIL_PICKUP_SCORE: 50,
+    MAX_DT: 0.05,
+  };
+
+  /* --------------------------------------------------------------------------
+   * AudioSystem (Procedural Web Audio API - no external audio files required)
+   * ------------------------------------------------------------------------ */
+  class AudioSystem {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      return this.muted;
+    }
+
+    _playTone(freq, endFreq, duration, type, volume, delay = 0) {
+      if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playStart() {
+      this._playTone(130, 98, 0.75, "triangle", 0.14);
+      this._playTone(196, 146, 0.8, "sine", 0.08, 0.08);
+    }
+
+    playWaveUp() {
+      this._playTone(392, 392, 0.28, "sine", 0.11, 0);
+      this._playTone(494, 494, 0.28, "sine", 0.11, 0.14);
+      this._playTone(587, 587, 0.45, "sine", 0.12, 0.28);
+    }
+
+    playShipGuided() {
+      this._playTone(523.25, 659.25, 0.22, "sine", 0.11, 0);
+      this._playTone(783.99, 783.99, 0.35, "triangle", 0.07, 0.1);
+    }
+
+    playShipSafe() {
+      this._playTone(659.25, 659.25, 0.22, "sine", 0.09, 0);
+      this._playTone(987.77, 987.77, 0.3, "sine", 0.08, 0.08);
+    }
+
+    playCrash() {
+      this._playTone(120, 42, 0.45, "sawtooth", 0.14, 0);
+      this._playTone(88, 30, 0.52, "triangle", 0.16, 0.04);
+    }
+
+    playOilPickup() {
+      this._playTone(440, 660, 0.16, "sine", 0.1, 0);
+      this._playTone(660, 880, 0.22, "sine", 0.09, 0.09);
+    }
+
+    playGameOver() {
+      this._playTone(220, 146.8, 0.55, "triangle", 0.14, 0);
+      this._playTone(164.8, 98, 0.85, "sawtooth", 0.08, 0.22);
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * InputSystem (Unified Mouse, Touch & Keyboard)
+   * ------------------------------------------------------------------------ */
+  class InputSystem {
+    constructor(canvas, onTogglePause, onToggleMute) {
+      this.canvas = canvas;
+      this.pointerActive = false;
+      this.pointerX = 0;
+      this.pointerY = 0;
+      this.pointerDown = false;
+      this.keys = new Set();
+
+      this._bindEvents(onTogglePause, onToggleMute);
+    }
+
+    _updatePointer(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointerX = clientX - rect.left;
+      this.pointerY = clientY - rect.top;
+      this.pointerActive = true;
+    }
+
+    _bindEvents(onTogglePause, onToggleMute) {
+      this.canvas.addEventListener("pointermove", (e) => {
+        this._updatePointer(e.clientX, e.clientY);
+      });
+
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (e.button === 0 || e.pointerType === "touch") {
+          this._updatePointer(e.clientX, e.clientY);
+          this.pointerDown = true;
+        }
+      });
+
+      window.addEventListener("pointerup", () => {
+        this.pointerDown = false;
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (["ArrowLeft", "ArrowRight", "Space", " "].includes(e.key) || e.code === "Space") {
+          e.preventDefault();
+        }
+        this.keys.add(e.code);
+        if (e.code === "KeyP" || e.code === "Escape") {
+          onTogglePause();
+        } else if (e.code === "KeyM") {
+          onToggleMute();
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        this.keys.delete(e.code);
+      });
+    }
+
+    isTurnLeft() {
+      return this.keys.has("ArrowLeft") || this.keys.has("KeyA");
+    }
+
+    isTurnRight() {
+      return this.keys.has("ArrowRight") || this.keys.has("KeyD");
+    }
+
+    isHighBeamRequested() {
+      return this.pointerDown || this.keys.has("Space");
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * Game Entities
+   * ------------------------------------------------------------------------ */
+  class Reef {
+    constructor(x, y, radius) {
+      this.x = x;
+      this.y = y;
+      this.radius = radius;
+      this.reveal = 0;
+      this.seed = Math.random() * 100;
+      this.peaks = [];
+      const count = 5 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const dist = radius * (0.55 + Math.random() * 0.45);
+        this.peaks.push({
+          dx: Math.cos(angle) * dist,
+          dy: Math.sin(angle) * dist * 0.55,
+        });
+      }
+    }
+
+    update(dt, lit) {
+      const target = lit ? 1 : 0.14;
+      this.reveal += (target - this.reveal) * Math.min(1, dt * (lit ? 7 : 1.6));
+    }
+  }
+
+  class OilCrate {
+    constructor(x, y, vx) {
+      this.x = x;
+      this.y = y;
+      this.vx = vx;
+      this.bobPhase = Math.random() * Math.PI * 2;
+      this.progress = 0;
+      this.collected = false;
+      this.expired = false;
+    }
+
+    update(dt, width, lit, highBeam) {
+      this.bobPhase += dt * 2.8;
+      this.x += this.vx * dt;
+      if (lit) {
+        this.progress = Math.min(1, this.progress + dt * (highBeam ? 1.55 : 0.95));
+        if (this.progress >= 1) {
+          this.collected = true;
+        }
+      } else {
+        this.progress = Math.max(0, this.progress - dt * 0.35);
+      }
+
+      if (this.x < -80 || this.x > width + 80) {
+        this.expired = true;
+      }
+    }
+  }
+
+  class Ship {
+    constructor(x, y, direction, speed, scale) {
+      this.x = x;
+      this.y = y;
+      this.baseY = y;
+      this.direction = direction; // 1 = left->right, -1 = right->left
+      this.speed = speed;
+      this.scale = scale;
+      this.bobPhase = Math.random() * Math.PI * 2;
+      this.guideProgress = 0;
+      this.guided = false;
+      this.lit = false;
+      this.crashed = false;
+      this.saved = false;
+      this.warningLevel = 0;
+      this.hullColor = direction > 0 ? "#8da3ba" : "#9c8f88";
+      this.sailColor = direction > 0 ? "#d9e4f0" : "#e8dfd2";
+    }
+
+    update(dt, width, highBeam, reefs) {
+      this.bobPhase += dt * 2.2;
+      const moveSpeed = this.guided ? this.speed * 1.28 : this.speed;
+      this.x += this.direction * moveSpeed * dt;
+
+      if (this.lit && !this.guided) {
+        const rate = highBeam ? CONFIG.SHIP_HIGH_GUIDE_RATE : CONFIG.SHIP_GUIDE_RATE;
+        this.guideProgress = Math.min(1, this.guideProgress + rate * dt);
+        if (this.guideProgress >= 1) {
+          this.guided = true;
+        }
+      } else if (!this.guided) {
+        this.guideProgress = Math.max(0, this.guideProgress - dt * 0.22);
+      }
+
+      // Compute gentle steering away from reefs once guided
+      let targetY = this.baseY;
+      let minReefDist = Infinity;
+      for (const reef of reefs) {
+        const dx = reef.x - this.x;
+        const dy = reef.y - this.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minReefDist) {
+          minReefDist = dist;
+        }
+        if (this.guided && Math.abs(dx) < 130 && Math.abs(dy) < reef.radius + 34) {
+          const pushDir = this.y >= reef.y ? 1 : -1;
+          targetY += pushDir * (reef.radius + 42 - Math.abs(dy)) * 0.9;
+        }
+      }
+      this.y += (targetY - this.y) * Math.min(1, dt * 3.5);
+      this.warningLevel = !this.guided && minReefDist < 120 ? 1 - minReefDist / 120 : 0;
+
+      // Safe exit across screen edge
+      if (this.direction > 0 && this.x > width + 70) {
+        this.saved = true;
+      } else if (this.direction < 0 && this.x < -70) {
+        this.saved = true;
+      }
+    }
+  }
+
+  class Particle {
+    constructor(x, y, vx, vy, size, life, color, gravity = 0) {
+      this.x = x;
+      this.y = y;
+      this.vx = vx;
+      this.vy = vy;
+      this.size = size;
+      this.life = life;
+      this.maxLife = life;
+      this.color = color;
+      this.gravity = gravity;
+    }
+
+    update(dt) {
+      this.vy += this.gravity * dt;
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      this.life -= dt;
+    }
+  }
+
+  class FloatingText {
+    constructor(x, y, text, color) {
+      this.x = x;
+      this.y = y;
+      this.text = text;
+      this.color = color;
+      this.life = 1.05;
+      this.maxLife = 1.05;
+    }
+
+    update(dt) {
+      this.y -= 34 * dt;
+      this.life -= dt;
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * Renderer (Layered HTML5 Canvas Drawing)
+   * ------------------------------------------------------------------------ */
+  class Renderer {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext("2d");
+      this.width = 1280;
+      this.height = 720;
+      this.stars = [];
+      this.rainDrops = [];
+      this.fogBands = [];
+      this.resize();
+    }
+
+    resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = this.canvas.clientWidth || window.innerWidth;
+      this.height = this.canvas.clientHeight || window.innerHeight;
+      this.canvas.width = Math.round(this.width * dpr);
+      this.canvas.height = Math.round(this.height * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      this._initAtmosphere();
+    }
+
+    _initAtmosphere() {
+      const horizonY = this.height * CONFIG.HORIZON_RATIO;
+      this.stars = Array.from({ length: 85 }, () => ({
+        x: Math.random() * this.width,
+        y: Math.random() * horizonY * 0.92,
+        r: 0.6 + Math.random() * 1.5,
+        phase: Math.random() * Math.PI * 2,
+      }));
+
+      this.fogBands = Array.from({ length: 4 }, (_, i) => ({
+        x: Math.random() * this.width,
+        y: horizonY + 18 + i * ((this.height - horizonY) * 0.18),
+        w: 260 + Math.random() * 240,
+        h: 48 + Math.random() * 28,
+        speed: 10 + Math.random() * 14,
+      }));
+
+      this.rainDrops = Array.from({ length: 90 }, () => ({
+        x: Math.random() * this.width,
+        y: Math.random() * this.height,
+        len: 12 + Math.random() * 12,
+        speed: 480 + Math.random() * 220,
+      }));
+    }
+
+    render(state, time) {
+      const ctx = this.ctx;
+      const w = this.width;
+      const h = this.height;
+      const horizonY = h * CONFIG.HORIZON_RATIO;
+
+      ctx.save();
+      if (state.shake > 0.2) {
+        const sx = (Math.random() - 0.5) * state.shake * 2;
+        const sy = (Math.random() - 0.5) * state.shake * 2;
+        ctx.translate(sx, sy);
+      }
+
+      this._drawSky(ctx, w, horizonY, time);
+      this._drawOcean(ctx, w, h, horizonY, time);
+      this._drawReefs(ctx, state.reefs, time);
+      this._drawOilCrates(ctx, state.oilCrates, time);
+      this._drawShips(ctx, state.ships, time);
+      this._drawFog(ctx, w, time, state.wave);
+      this._drawBeam(ctx, state, w, h);
+      this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam);
+      this._drawParticles(ctx, state.particles);
+      this._drawFloatingTexts(ctx, state.floatingTexts);
+      if (state.wave >= 2) {
+        this._drawRain(ctx, w, h, Math.min(1, (state.wave - 1) * 0.28));
+      }
+      this._drawVignette(ctx, w, h);
+
+      ctx.restore();
+    }
+
+    _drawSky(ctx, w, horizonY, time) {
+      const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
+      sky.addColorStop(0, "#040a14");
+      sky.addColorStop(0.55, "#0b1a30");
+      sky.addColorStop(1, "#162d4a");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, horizonY + 2);
+
+      // Stars
+      for (const s of this.stars) {
+        const alpha = 0.35 + 0.5 * (0.5 + 0.5 * Math.sin(time * 1.4 + s.phase));
+        ctx.fillStyle = `rgba(225, 238, 255, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crescent moon
+      const mx = w * 0.82;
+      const my = horizonY * 0.34;
+      const glow = ctx.createRadialGradient(mx, my, 12, mx, my, 92);
+      glow.addColorStop(0, "rgba(215, 232, 255, 0.28)");
+      glow.addColorStop(1, "rgba(215, 232, 255, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(mx, my, 92, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#e8f1ff";
+      ctx.beginPath();
+      ctx.arc(mx, my, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0b1a30";
+      ctx.beginPath();
+      ctx.arc(mx + 9, my - 5, 21, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Distant coastline silhouette
+      ctx.fillStyle = "#091526";
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY);
+      ctx.lineTo(w * 0.12, horizonY - 18);
+      ctx.lineTo(w * 0.24, horizonY - 8);
+      ctx.lineTo(w * 0.35, horizonY - 22);
+      ctx.lineTo(w * 0.44, horizonY);
+      ctx.lineTo(w * 0.62, horizonY);
+      ctx.lineTo(w * 0.76, horizonY - 16);
+      ctx.lineTo(w * 0.88, horizonY - 10);
+      ctx.lineTo(w, horizonY - 20);
+      ctx.lineTo(w, horizonY + 4);
+      ctx.lineTo(0, horizonY + 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    _drawOcean(ctx, w, h, horizonY, time) {
+      const sea = ctx.createLinearGradient(0, horizonY, 0, h);
+      sea.addColorStop(0, "#102842");
+      sea.addColorStop(0.45, "#0a1d33");
+      sea.addColorStop(1, "#050f1c");
+      ctx.fillStyle = sea;
+      ctx.fillRect(0, horizonY, w, h - horizonY);
+
+      // Moon reflection shimmer
+      const rx = w * 0.82;
+      for (let i = 0; i < 8; i++) {
+        const y = horizonY + 14 + i * 24;
+        const rw = 26 + i * 10 + Math.sin(time * 2 + i) * 8;
+        ctx.fillStyle = `rgba(210, 232, 255, ${(0.08 - i * 0.007).toFixed(3)})`;
+        ctx.fillRect(rx - rw * 0.5, y, rw, 2.5);
+      }
+
+      // Animated wave lines
+      ctx.lineWidth = 1.4;
+      for (let row = 0; row < 10; row++) {
+        const yBase = horizonY + 20 + row * ((h - horizonY) / 10);
+        ctx.strokeStyle = `rgba(120, 175, 225, ${(0.05 + row * 0.01).toFixed(3)})`;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 28) {
+          const y =
+            yBase +
+            Math.sin(x * 0.016 + time * (1.2 + row * 0.08) + row) * (2.5 + row * 0.45);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+
+    _drawReefs(ctx, reefs, time) {
+      for (const reef of reefs) {
+        const alpha = Math.max(0.12, reef.reveal);
+        ctx.save();
+        ctx.translate(reef.x, reef.y);
+
+        // Whitewater foam ring
+        const foamR = reef.radius + 5 + Math.sin(time * 3 + reef.seed) * 2.5;
+        ctx.strokeStyle = `rgba(185, 220, 245, ${(alpha * 0.42).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 4, foamR, foamR * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Dark jagged rock body
+        ctx.fillStyle = `rgba(26, 36, 48, ${(0.35 + alpha * 0.65).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(130, 155, 180, ${(alpha * 0.48).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        reef.peaks.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.dx, p.dy - 8);
+          else ctx.lineTo(p.dx, p.dy + (idx % 2 === 0 ? -9 : 3));
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        if (alpha > 0.55) {
+          ctx.fillStyle = `rgba(240, 101, 87, ${((alpha - 0.55) * 1.4).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(0, -14, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    _drawOilCrates(ctx, crates, time) {
+      for (const c of crates) {
+        const bob = Math.sin(c.bobPhase + time) * 3.5;
+        ctx.save();
+        ctx.translate(c.x, c.y + bob);
+
+        // Beacon pulse
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 26);
+        glow.addColorStop(0, "rgba(255, 200, 87, 0.45)");
+        glow.addColorStop(1, "rgba(255, 200, 87, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 26, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Barrel
+        ctx.fillStyle = "#d9822b";
+        ctx.strokeStyle = "#ffe09a";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-10, -8, 20, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Stripes
+        ctx.fillStyle = "#4a2a0a";
+        ctx.fillRect(-10, -3, 20, 3);
+
+        // Progress ring if being illuminated
+        if (c.progress > 0.02) {
+          ctx.strokeStyle = "#ffd97d";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * c.progress);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    _drawShips(ctx, ships, time) {
+      for (const ship of ships) {
+        const bob = Math.sin(ship.bobPhase + time) * 3;
+        ctx.save();
+        ctx.translate(ship.x, ship.y + bob);
+        ctx.scale(ship.direction * ship.scale, ship.scale);
+
+        // Wake ripple
+        ctx.strokeStyle = "rgba(180, 220, 255, 0.25)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-26, 8);
+        ctx.lineTo(-42 - Math.sin(time * 5 + ship.bobPhase) * 4, 11);
+        ctx.stroke();
+
+        // Hull
+        ctx.fillStyle = ship.lit || ship.guided ? ship.hullColor : "#253447";
+        ctx.beginPath();
+        ctx.moveTo(-26, 0);
+        ctx.lineTo(24, 0);
+        ctx.lineTo(32, -7);
+        ctx.lineTo(-22, -7);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cabin & mast
+        ctx.fillStyle = ship.lit || ship.guided ? "#3a4f66" : "#1c2838";
+        ctx.fillRect(-12, -14, 14, 7);
+        ctx.fillRect(4, -29, 2.5, 22);
+
+        // Sail
+        ctx.fillStyle = ship.lit || ship.guided ? ship.sailColor : "#364659";
+        ctx.beginPath();
+        ctx.moveTo(6.5, -27);
+        ctx.quadraticCurveTo(22, -18, 6.5, -10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lantern on mast
+        const lanternColor = ship.guided ? "#57d1a5" : ship.warningLevel > 0.2 ? "#ff6b5c" : "#ffd97d";
+        ctx.fillStyle = lanternColor;
+        ctx.beginPath();
+        ctx.arc(6, -30, ship.guided ? 3.8 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // Non-flipped progress / status ring
+        if (ship.guideProgress > 0.02 && !ship.guided) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 217, 125, 0.9)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(ship.x, ship.y + bob - 14, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ship.guideProgress);
+          ctx.stroke();
+          ctx.restore();
+        } else if (ship.guided) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(87, 209, 165, 0.5)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(ship.x, ship.y + bob - 14, 26, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    _drawFog(ctx, w, time, wave) {
+      const density = Math.min(0.24, 0.07 + (wave - 1) * 0.03);
+      for (const band of this.fogBands) {
+        const x = ((band.x + time * band.speed) % (w + band.w)) - band.w * 0.5;
+        const grad = ctx.createRadialGradient(x, band.y, 10, x, band.y, band.w * 0.5);
+        grad.addColorStop(0, `rgba(170, 200, 230, ${density.toFixed(3)})`);
+        grad.addColorStop(1, "rgba(170, 200, 230, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(x, band.y, band.w * 0.5, band.h, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    _drawBeam(ctx, state, w, h) {
+      const halfAngle = state.highBeam
+        ? CONFIG.HIGH_BEAM_HALF_ANGLE
+        : CONFIG.NORMAL_BEAM_HALF_ANGLE;
+      const length =
+        Math.hypot(w, h) *
+        (state.highBeam ? CONFIG.HIGH_BEAM_LENGTH_FACTOR : CONFIG.NORMAL_BEAM_LENGTH_FACTOR);
+
+      ctx.save();
+      ctx.translate(state.lampX, state.lampY);
+      ctx.rotate(state.beamAngle);
+
+      const grad = ctx.createRadialGradient(0, 0, 12, 0, 0, length);
+      if (state.highBeam) {
+        grad.addColorStop(0, "rgba(255, 240, 180, 0.56)");
+        grad.addColorStop(0.35, "rgba(255, 224, 130, 0.24)");
+        grad.addColorStop(1, "rgba(255, 210, 110, 0)");
+      } else {
+        grad.addColorStop(0, "rgba(255, 232, 165, 0.38)");
+        grad.addColorStop(0.4, "rgba(255, 218, 125, 0.14)");
+        grad.addColorStop(1, "rgba(255, 210, 110, 0)");
+      }
+
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, length, -halfAngle, halfAngle);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    _drawLighthouse(ctx, lampX, lampY, horizonY, highBeam) {
+      const baseY = horizonY + 18;
+      ctx.save();
+
+      // Rocky headland island
+      ctx.fillStyle = "#101c2b";
+      ctx.beginPath();
+      ctx.moveTo(lampX - 88, baseY + 16);
+      ctx.quadraticCurveTo(lampX - 42, baseY - 14, lampX, baseY - 10);
+      ctx.quadraticCurveTo(lampX + 44, baseY - 16, lampX + 92, baseY + 18);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tower body
+      ctx.fillStyle = "#e4ecf5";
+      ctx.beginPath();
+      ctx.moveTo(lampX - 21, baseY - 4);
+      ctx.lineTo(lampX - 13, lampY + 10);
+      ctx.lineTo(lampX + 13, lampY + 10);
+      ctx.lineTo(lampX + 21, baseY - 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Red stripes
+      ctx.fillStyle = "#c94a38";
+      ctx.beginPath();
+      ctx.moveTo(lampX - 18.8, baseY - 22);
+      ctx.lineTo(lampX - 16.4, baseY - 42);
+      ctx.lineTo(lampX + 16.4, baseY - 42);
+      ctx.lineTo(lampX + 18.8, baseY - 22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Gallery deck & lantern room
+      ctx.fillStyle = "#1c2c40";
+      ctx.fillRect(lampX - 16, lampY + 6, 32, 6);
+      ctx.fillRect(lampX - 11, lampY - 8, 22, 14);
+
+      // Dome roof
+      ctx.fillStyle = "#c94a38";
+      ctx.beginPath();
+      ctx.arc(lampX, lampY - 8, 12, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lantern core glow
+      const coreR = highBeam ? 26 : 18;
+      const coreGrad = ctx.createRadialGradient(lampX, lampY, 2, lampX, lampY, coreR);
+      coreGrad.addColorStop(0, "rgba(255, 252, 220, 1)");
+      coreGrad.addColorStop(0.5, "rgba(255, 220, 120, 0.7)");
+      coreGrad.addColorStop(1, "rgba(255, 200, 90, 0)");
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(lampX, lampY, coreR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    _drawParticles(ctx, particles) {
+      for (const p of particles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    _drawFloatingTexts(ctx, texts) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
+      for (const ft of texts) {
+        const alpha = Math.max(0, ft.life / ft.maxLife);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+      }
+      ctx.restore();
+    }
+
+    _drawRain(ctx, w, h, intensity) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(175, 210, 245, ${(0.22 * intensity).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const count = Math.floor(this.rainDrops.length * intensity);
+      for (let i = 0; i < count; i++) {
+        const d = this.rainDrops[i];
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - 4, d.y + d.len);
+        d.y += d.speed * 0.016;
+        d.x -= 90 * 0.016;
+        if (d.y > h) {
+          d.y = -20;
+          d.x = Math.random() * w;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawVignette(ctx, w, h) {
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.35, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      vig.addColorStop(0, "rgba(0,0,0,0)");
+      vig.addColorStop(1, "rgba(2, 6, 14, 0.55)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * GameEngine (Main Loop, State Machine, Spawning & HUD Sync)
+   * ------------------------------------------------------------------------ */
+  class GameEngine {
+    constructor() {
+      this.canvas = document.getElementById("game-canvas");
+      this.renderer = new Renderer(this.canvas);
+      this.audio = new AudioSystem();
+      this.input = new InputSystem(
+        this.canvas,
+        () => this.togglePause(),
+        () => this.toggleMute()
+      );
+
+      this.ui = {
+        hud: document.getElementById("hud"),
+        score: document.getElementById("hud-score"),
+        saved: document.getElementById("hud-saved"),
+        wave: document.getElementById("hud-wave"),
+        oilFill: document.getElementById("hud-oil-fill"),
+        oilText: document.getElementById("hud-oil-text"),
+        lives: document.getElementById("hud-lives"),
+        muteIcon: document.getElementById("mute-icon"),
+        screenStart: document.getElementById("screen-start"),
+        screenPause: document.getElementById("screen-pause"),
+        screenGameOver: document.getElementById("screen-gameover"),
+        startBest: document.getElementById("start-best"),
+        finalScore: document.getElementById("final-score"),
+        finalSaved: document.getElementById("final-saved"),
+        finalWave: document.getElementById("final-wave"),
+        finalBest: document.getElementById("final-best"),
+      };
+
+      this.mode = "menu"; // menu | playing | paused | gameover
+      this.bestScore = this._loadBestScore();
+      this.ui.startBest.textContent = this.bestScore;
+
+      this.state = this._createFreshState();
+      this.lastFrameTime = performance.now();
+      this.elapsedTime = 0;
+
+      this._bindButtons();
+      window.addEventListener("resize", () => this._handleResize());
+      this._renderHullIcons();
+      requestAnimationFrame((t) => this._loop(t));
+    }
+
+    _loadBestScore() {
+      try {
+        return Number(localStorage.getItem(CONFIG.STORAGE_KEY)) || 0;
+      } catch {
+        return 0;
+      }
+    }
+
+    _saveBestScore(score) {
+      if (score > this.bestScore) {
+        this.bestScore = score;
+        try {
+          localStorage.setItem(CONFIG.STORAGE_KEY, String(score));
+        } catch {
+          // Ignore storage errors in restricted environments
+        }
+      }
+    }
+
+    _createFreshState() {
+      const w = this.renderer.width;
+      const h = this.renderer.height;
+      const horizonY = h * CONFIG.HORIZON_RATIO;
+      return {
+        score: 0,
+        savedCount: 0,
+        wave: 1,
+        waveTimer: 0,
+        hull: CONFIG.MAX_HULL,
+        oil: CONFIG.MAX_OIL,
+        lampX: w * CONFIG.LIGHTHOUSE_X_RATIO,
+        lampY: horizonY - 94,
+        beamAngle: Math.PI * 0.3,
+        targetBeamAngle: Math.PI * 0.3,
+        highBeam: false,
+        shake: 0,
+        shipSpawnTimer: 1.4,
+        oilSpawnTimer: 9.5,
+        ships: [],
+        reefs: this._generateReefs(w, h, horizonY, 3),
+        oilCrates: [],
+        particles: [],
+        floatingTexts: [],
+      };
+    }
+
+    _generateReefs(w, h, horizonY, count) {
+      const reefs = [];
+      const seaHeight = h - horizonY;
+      let attempts = 0;
+      while (reefs.length < count && attempts < 60) {
+        attempts++;
+        const x = w * 0.14 + Math.random() * (w * 0.72);
+        const y = horizonY + 86 + Math.random() * Math.max(90, seaHeight - 150);
+        const r = 24 + Math.random() * 14;
+        if (Math.abs(x - w * 0.5) < 75 && y < horizonY + 115) continue;
+        const overlaps = reefs.some((rf) => Math.hypot(rf.x - x, rf.y - y) < rf.radius + r + 80);
+        if (!overlaps) {
+          reefs.push(new Reef(x, y, r));
+        }
+      }
+      return reefs;
+    }
+
+    _bindButtons() {
+      document.getElementById("btn-start").addEventListener("click", () => this.startGame());
+      document.getElementById("btn-restart").addEventListener("click", () => this.startGame());
+      document.getElementById("btn-restart-pause").addEventListener("click", () => this.startGame());
+      document.getElementById("btn-resume").addEventListener("click", () => this.resumeGame());
+      document.getElementById("btn-pause").addEventListener("click", () => this.togglePause());
+      document.getElementById("btn-mute").addEventListener("click", () => this.toggleMute());
+    }
+
+    _handleResize() {
+      this.renderer.resize();
+      const horizonY = this.renderer.height * CONFIG.HORIZON_RATIO;
+      this.state.lampX = this.renderer.width * CONFIG.LIGHTHOUSE_X_RATIO;
+      this.state.lampY = horizonY - 94;
+    }
+
+    startGame() {
+      this.audio.unlock();
+      this.state = this._createFreshState();
+      this.mode = "playing";
+      this.ui.screenStart.classList.add("hidden");
+      this.ui.screenPause.classList.add("hidden");
+      this.ui.screenGameOver.classList.add("hidden");
+      this.ui.hud.classList.remove("hidden");
+      this._updateHud();
+      this._renderHullIcons();
+      this.audio.playStart();
+    }
+
+    togglePause() {
+      if (this.mode === "playing") {
+        this.mode = "paused";
+        this.ui.screenPause.classList.remove("hidden");
+      } else if (this.mode === "paused") {
+        this.resumeGame();
+      }
+    }
+
+    resumeGame() {
+      if (this.mode === "paused") {
+        this.mode = "playing";
+        this.ui.screenPause.classList.add("hidden");
+        this.lastFrameTime = performance.now();
+      }
+    }
+
+    toggleMute() {
+      this.audio.unlock();
+      const muted = this.audio.toggleMute();
+      this.ui.muteIcon.textContent = muted ? "🔇" : "🔊";
+    }
+
+    _triggerGameOver() {
+      this.mode = "gameover";
+      this._saveBestScore(this.state.score);
+      this.ui.finalScore.textContent = this.state.score;
+      this.ui.finalSaved.textContent = this.state.savedCount;
+      this.ui.finalWave.textContent = this.state.wave;
+      this.ui.finalBest.textContent = this.bestScore;
+      this.ui.startBest.textContent = this.bestScore;
+      this.ui.screenGameOver.classList.remove("hidden");
+      this.audio.playGameOver();
+    }
+
+    _isPointInBeam(px, py) {
+      const s = this.state;
+      const dx = px - s.lampX;
+      const dy = py - s.lampY;
+      const angle = Math.atan2(dy, dx);
+      let diff = angle - s.beamAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const half = s.highBeam ? CONFIG.HIGH_BEAM_HALF_ANGLE : CONFIG.NORMAL_BEAM_HALF_ANGLE;
+      return Math.abs(diff) <= half;
+    }
+
+    _spawnShip() {
+      const w = this.renderer.width;
+      const h = this.renderer.height;
+      const horizonY = h * CONFIG.HORIZON_RATIO;
+      const direction = Math.random() < 0.5 ? 1 : -1;
+      const x = direction > 0 ? -55 : w + 55;
+      const minY = horizonY + 56;
+      const maxY = h - 62;
+      const y = minY + Math.random() * Math.max(80, maxY - minY);
+      const baseSpeed = 48 + Math.random() * 24 + (this.state.wave - 1) * 7;
+      const scale = 0.9 + Math.random() * 0.25;
+      this.state.ships.push(new Ship(x, y, direction, baseSpeed, scale));
+    }
+
+    _spawnOilCrate() {
+      const w = this.renderer.width;
+      const h = this.renderer.height;
+      const horizonY = h * CONFIG.HORIZON_RATIO;
+      const fromLeft = Math.random() < 0.5;
+      const x = fromLeft ? -30 : w + 30;
+      const y = horizonY + 70 + Math.random() * Math.max(80, h - horizonY - 140);
+      const vx = (fromLeft ? 1 : -1) * (28 + Math.random() * 16);
+      this.state.oilCrates.push(new OilCrate(x, y, vx));
+    }
+
+    _spawnBurst(x, y, count, color, speed = 130, gravity = 90) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 30 + Math.random() * speed;
+        this.state.particles.push(
+          new Particle(x, y, Math.cos(a) * v, Math.sin(a) * v - 25, 2 + Math.random() * 3, 0.45 + Math.random() * 0.45, color, gravity)
+        );
+      }
+    }
+
+    _renderHullIcons() {
+      this.ui.lives.innerHTML = "";
+      for (let i = 0; i < CONFIG.MAX_HULL; i++) {
+        const dot = document.createElement("span");
+        dot.className = i < this.state.hull ? "hull-dot" : "hull-dot lost";
+        this.ui.lives.appendChild(dot);
+      }
+    }
+
+    _updateHud() {
+      const s = this.state;
+      this.ui.score.textContent = s.score;
+      this.ui.saved.textContent = s.savedCount;
+      this.ui.wave.textContent = s.wave;
+      const pct = Math.round((s.oil / CONFIG.MAX_OIL) * 100);
+      this.ui.oilFill.style.width = `${pct}%`;
+      this.ui.oilFill.classList.toggle("low", pct <= 25);
+      this.ui.oilText.textContent = `${pct}%`;
+    }
+
+    _update(dt) {
+      const s = this.state;
+      const w = this.renderer.width;
+
+      if (this.mode === "menu") {
+        s.beamAngle = Math.PI * 0.5 + Math.sin(this.elapsedTime * 0.55) * 0.85;
+        return;
+      }
+
+      if (this.mode !== "playing") return;
+
+      // Beam aiming
+      const turnDir = (this.input.isTurnRight() ? 1 : 0) - (this.input.isTurnLeft() ? 1 : 0);
+      if (turnDir !== 0) {
+        this.input.pointerActive = false;
+        s.targetBeamAngle += turnDir * CONFIG.KEYBOARD_TURN_SPEED * dt;
+      } else if (this.input.pointerActive) {
+        s.targetBeamAngle = Math.atan2(this.input.pointerY - s.lampY, this.input.pointerX - s.lampX);
+      }
+      let angleDiff = s.targetBeamAngle - s.beamAngle;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      s.beamAngle += angleDiff * Math.min(1, dt * CONFIG.BEAM_SMOOTHING);
+
+      // High beam & oil
+      const wantsHigh = this.input.isHighBeamRequested();
+      if (wantsHigh && s.oil > 1) {
+        s.highBeam = true;
+        s.oil = Math.max(0, s.oil - CONFIG.OIL_DRAIN_PER_SEC * dt);
+      } else {
+        s.highBeam = false;
+        s.oil = Math.min(CONFIG.MAX_OIL, s.oil + CONFIG.OIL_REGEN_PER_SEC * dt);
+      }
+
+      // Wave progression
+      s.waveTimer += dt;
+      if (s.waveTimer >= CONFIG.WAVE_DURATION_SEC) {
+        s.waveTimer = 0;
+        s.wave++;
+        this.audio.playWaveUp();
+        s.floatingTexts.push(new FloatingText(w * 0.5, this.renderer.height * 0.34, `NIGHT ${s.wave}`, "#ffd97d"));
+        if (s.reefs.length < 6) {
+          const extra = this._generateReefs(w, this.renderer.height, this.renderer.height * CONFIG.HORIZON_RATIO, 1);
+          s.reefs.push(...extra);
+        }
+      }
+
+      // Spawning
+      s.shipSpawnTimer -= dt;
+      if (s.shipSpawnTimer <= 0) {
+        this._spawnShip();
+        const interval = Math.max(1.75, 4.2 - (s.wave - 1) * 0.38);
+        s.shipSpawnTimer = interval * (0.8 + Math.random() * 0.4);
+      }
+
+      s.oilSpawnTimer -= dt;
+      if (s.oilSpawnTimer <= 0) {
+        this._spawnOilCrate();
+        s.oilSpawnTimer = 11 + Math.random() * 6;
+      }
+
+      // Update reefs
+      for (const reef of s.reefs) {
+        reef.update(dt, this._isPointInBeam(reef.x, reef.y));
+      }
+
+      // Update oil crates
+      for (const c of s.oilCrates) {
+        c.update(dt, w, this._isPointInBeam(c.x, c.y), s.highBeam);
+        if (c.collected) {
+          s.oil = Math.min(CONFIG.MAX_OIL, s.oil + CONFIG.OIL_PICKUP_AMOUNT);
+          s.score += CONFIG.OIL_PICKUP_SCORE;
+          this.audio.playOilPickup();
+          this._spawnBurst(c.x, c.y, 12, "#ffd97d", 95, 40);
+          s.floatingTexts.push(new FloatingText(c.x, c.y - 16, `+${CONFIG.OIL_PICKUP_AMOUNT}% OIL`, "#ffd97d"));
+        }
+      }
+      s.oilCrates = s.oilCrates.filter((c) => !c.collected && !c.expired);
+
+      // Update ships & check collisions
+      for (const ship of s.ships) {
+        const wasGuided = ship.guided;
+        ship.lit = this._isPointInBeam(ship.x, ship.y - 12);
+        ship.update(dt, w, s.highBeam, s.reefs);
+
+        if (!wasGuided && ship.guided) {
+          this.audio.playShipGuided();
+          s.score += 25;
+          this._spawnBurst(ship.x, ship.y - 12, 10, "#57d1a5", 75, -15);
+          s.floatingTexts.push(new FloatingText(ship.x, ship.y - 26, "GUIDED!", "#57d1a5"));
+        }
+
+        // Reef collision (only unguided ships crash into rocks)
+        if (!ship.guided) {
+          for (const reef of s.reefs) {
+            if (Math.hypot(ship.x - reef.x, ship.y - reef.y) < reef.radius + 14) {
+              ship.crashed = true;
+              s.hull = Math.max(0, s.hull - 1);
+              s.shake = 10;
+              this.audio.playCrash();
+              this._spawnBurst(ship.x, ship.y - 6, 20, "#ff7b6b", 150, 140);
+              s.floatingTexts.push(new FloatingText(ship.x, ship.y - 20, "WRECKED!", "#ff7b6b"));
+              this._renderHullIcons();
+              if (s.hull <= 0) {
+                this._triggerGameOver();
+              }
+              break;
+            }
+          }
+        }
+
+        if (ship.saved) {
+          s.savedCount++;
+          const bonus = ship.guided ? CONFIG.SHIP_SAFE_SCORE : 35;
+          s.score += bonus;
+          this.audio.playShipSafe();
+          const labelX = ship.direction > 0 ? w - 65 : 65;
+          s.floatingTexts.push(new FloatingText(labelX, ship.y - 20, `+${bonus}`, "#9de8c9"));
+        }
+      }
+      s.ships = s.ships.filter((sh) => !sh.crashed && !sh.saved);
+
+      // Update particles & texts
+      for (const p of s.particles) p.update(dt);
+      s.particles = s.particles.filter((p) => p.life > 0);
+
+      for (const ft of s.floatingTexts) ft.update(dt);
+      s.floatingTexts = s.floatingTexts.filter((ft) => ft.life > 0);
+
+      s.shake = Math.max(0, s.shake - dt * 24);
+      this._updateHud();
+    }
+
+    _loop(now) {
+      const dt = Math.min(CONFIG.MAX_DT, (now - this.lastFrameTime) / 1000);
+      this.lastFrameTime = now;
+      this.elapsedTime += dt;
+
+      this._update(dt);
+      this.renderer.render(this.state, this.elapsedTime);
+
+      requestAnimationFrame((t) => this._loop(t));
+    }
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    new GameEngine();
+  });
+})();

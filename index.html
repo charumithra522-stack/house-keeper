@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Lighthouse Keeper</title>
+  <link rel="icon" type="image/svg+xml" href="assets/ui/favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="game-canvas" aria-label="Lighthouse Keeper Game Canvas"></canvas>
+
+    <!-- In-Game HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-group hud-left">
+        <div class="hud-pill">
+          <span class="hud-label">SCORE</span>
+          <span id="hud-score" class="hud-value">0</span>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">SAVED</span>
+          <span id="hud-saved" class="hud-value">0</span>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">NIGHT</span>
+          <span id="hud-wave" class="hud-value">1</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-center">
+        <div class="oil-meter" title="Lamp Oil (High Beam uses oil)">
+          <span class="hud-label">OIL</span>
+          <div class="oil-track">
+            <div id="hud-oil-fill" class="oil-fill" style="width: 100%"></div>
+          </div>
+          <span id="hud-oil-text" class="oil-pct">100%</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-right">
+        <div class="hud-pill lives-pill" aria-label="Harbor Integrity">
+          <span class="hud-label">HULL</span>
+          <div id="hud-lives" class="lives-icons"></div>
+        </div>
+        <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio (M)" aria-label="Toggle Audio">
+          <span id="mute-icon">🔊</span>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" title="Pause (P / Esc)" aria-label="Pause Game">
+          <span>⏸</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Start Overlay -->
+    <section id="screen-start" class="overlay">
+      <div class="card">
+        <div class="badge">HARBOR WATCH</div>
+        <h1 class="title">Lighthouse Keeper</h1>
+        <p class="subtitle">
+          Sweep the dark waters, expose hidden reefs, and guide incoming vessels safely into the harbor.
+        </p>
+
+        <div class="controls-grid">
+          <div class="control-item">
+            <kbd>Mouse</kbd> / <kbd>← →</kbd>
+            <span>Aim Light Beam</span>
+          </div>
+          <div class="control-item">
+            <kbd>Hold Click</kbd> / <kbd>Space</kbd>
+            <span>High Beam (Boost)</span>
+          </div>
+          <div class="control-item">
+            <kbd>P</kbd> / <kbd>Esc</kbd>
+            <span>Pause Shift</span>
+          </div>
+          <div class="control-item">
+            <kbd>M</kbd>
+            <span>Mute Audio</span>
+          </div>
+        </div>
+
+        <button id="btn-start" class="primary-btn" type="button">Begin Watch</button>
+        <div class="high-score-line">Best Score: <span id="start-best">0</span></div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="screen-pause" class="overlay hidden">
+      <div class="card compact">
+        <div class="badge">SHIFT PAUSED</div>
+        <h2 class="overlay-title">Standing By</h2>
+        <div class="btn-row">
+          <button id="btn-resume" class="primary-btn" type="button">Resume</button>
+          <button id="btn-restart-pause" class="secondary-btn" type="button">Restart</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="screen-gameover" class="overlay hidden">
+      <div class="card">
+        <div class="badge danger">HARBOR BREACHED</div>
+        <h2 class="overlay-title">Watch Ended</h2>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">FINAL SCORE</span>
+            <span id="final-score" class="stat-value">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">SHIPS SAVED</span>
+            <span id="final-saved" class="stat-value">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">NIGHT REACHED</span>
+            <span id="final-wave" class="stat-value">1</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST SCORE</span>
+            <span id="final-best" class="stat-value accent">0</span>
+          </div>
+        </div>
+
+        <button id="btn-restart" class="primary-btn" type="button">Start New Watch</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
