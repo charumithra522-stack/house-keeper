@@ -927,10 +927,37 @@
     }
 
     _handleResize() {
+      const prevW = this.renderer.width || 1;
+      const prevH = this.renderer.height || 1;
       this.renderer.resize();
-      const horizonY = this.renderer.height * CONFIG.HORIZON_RATIO;
-      this.state.lampX = this.renderer.width * CONFIG.LIGHTHOUSE_X_RATIO;
+      const nextW = this.renderer.width;
+      const nextH = this.renderer.height;
+      const scaleX = nextW / prevW;
+      const scaleY = nextH / prevH;
+      const horizonY = nextH * CONFIG.HORIZON_RATIO;
+
+      this.state.lampX = nextW * CONFIG.LIGHTHOUSE_X_RATIO;
       this.state.lampY = horizonY - 94;
+
+      if (this.state.reefs) {
+        for (const reef of this.state.reefs) {
+          reef.x *= scaleX;
+          reef.y *= scaleY;
+        }
+      }
+      if (this.state.ships) {
+        for (const ship of this.state.ships) {
+          ship.x *= scaleX;
+          ship.y *= scaleY;
+          ship.baseY *= scaleY;
+        }
+      }
+      if (this.state.oilCrates) {
+        for (const crate of this.state.oilCrates) {
+          crate.x *= scaleX;
+          crate.y *= scaleY;
+        }
+      }
     }
 
     startGame() {
