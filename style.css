@@ -140,6 +140,19 @@ body {
   align-items: center;
 }
 
+.inv-pill {
+  gap: 10px;
+  align-items: center;
+}
+
+.inv-item {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .lives-icons {
   display: flex;
   align-items: center;

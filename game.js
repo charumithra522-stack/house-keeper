@@ -606,6 +606,9 @@
       if (state.keeper) {
         this._drawKeeper(ctx, state.keeper, time);
       }
+      if (state.collectibles && state.collectibles.length > 0) {
+        this._drawCollectibles(ctx, state.collectibles, state.lampX, horizonY + 18, time);
+      }
       if (state.nearbyInteractable && state.mode === "playing") {
         this._drawInteractPrompt(ctx, state.nearbyInteractable, state.lampX, horizonY + 18, time);
       }
@@ -1174,6 +1177,44 @@
       ctx.restore();
     }
 
+    _drawCollectibles(ctx, collectibles, lampX, baseY, time) {
+      const styleMap = {
+        tools: { color: "#6ec1ff", icon: "🔧" },
+        elec: { color: "#ffe066", icon: "⚡" },
+        parts: { color: "#57d1a5", icon: "⚙" },
+        materials: { color: "#e6a96a", icon: "🪵" },
+      };
+      for (const c of collectibles) {
+        const cx = lampX + c.offsetX;
+        const cy = baseY - 12 + c.offsetY + Math.sin(time * 3.6 + c.phase) * 3.2;
+        const st = styleMap[c.type] || styleMap.materials;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 15);
+        glow.addColorStop(0, `${st.color}88`);
+        glow.addColorStop(1, `${st.color}00`);
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 15, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(8, 18, 34, 0.85)";
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "11px 'Segoe UI Emoji', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(st.icon, 0, 0.5);
+        ctx.restore();
+      }
+    }
+
     _drawInteractPrompt(ctx, item, lampX, baseY, time) {
       const ix = lampX + item.offsetX;
       const iy = baseY - 46 + Math.sin(time * 4.5) * 2.5;
@@ -1409,6 +1450,10 @@
         wave: document.getElementById("hud-wave"),
         oilFill: document.getElementById("hud-oil-fill"),
         oilText: document.getElementById("hud-oil-text"),
+        invTools: document.getElementById("inv-tools"),
+        invElec: document.getElementById("inv-elec"),
+        invParts: document.getElementById("inv-parts"),
+        invMaterials: document.getElementById("inv-materials"),
         lives: document.getElementById("hud-lives"),
         muteIcon: document.getElementById("mute-icon"),
         menuSoundBtn: document.getElementById("btn-menu-sound"),
@@ -1482,6 +1527,9 @@
         materials: 0,
         materialsAvailable: true,
         materialsRespawnTimer: 0,
+        inventory: { tools: 0, elec: 0, parts: 0, materials: 0 },
+        collectibles: [],
+        collectibleSpawnTimer: 4.5,
         generatorActive: true,
         lighthouseDoorOpen: false,
         repairDoorOpen: false,
@@ -1724,6 +1772,12 @@
       this.ui.oilFill.style.width = `${pct}%`;
       this.ui.oilFill.classList.toggle("low", pct <= 25);
       this.ui.oilText.textContent = `${pct}%`;
+      if (this.ui.invTools && s.inventory) {
+        this.ui.invTools.textContent = s.inventory.tools;
+        this.ui.invElec.textContent = s.inventory.elec;
+        this.ui.invParts.textContent = s.inventory.parts;
+        this.ui.invMaterials.textContent = s.inventory.materials;
+      }
     }
 
     _update(dt) {
@@ -1825,6 +1879,7 @@
             }
           } else if (best.id === "materials") {
             s.materials++;
+            s.inventory.materials++;
             s.materialsAvailable = false;
             s.materialsRespawnTimer = 18;
             s.score += 30;
@@ -1851,6 +1906,59 @@
           this.mode === "playing" && this.input.isRepairPressed(),
           this.mode === "menu"
         );
+      }
+
+      // Collectible spawning & keeper collision pickup
+      if (this.mode === "playing" && s.keeper) {
+        s.collectibleSpawnTimer -= dt;
+        if (s.collectibleSpawnTimer <= 0 && s.collectibles.length < 3) {
+          const types = ["tools", "elec", "parts", "materials"];
+          const type = types[Math.floor(Math.random() * types.length)];
+          const offsetX = -86 + Math.random() * 176;
+          const offsetY = 4 + Math.random() * 11;
+          s.collectibles.push({ type, offsetX, offsetY, phase: Math.random() * Math.PI * 2 });
+          s.collectibleSpawnTimer = 6 + Math.random() * 4;
+        }
+
+        const remaining = [];
+        for (const c of s.collectibles) {
+          const dist = Math.hypot(s.keeper.offsetX - c.offsetX, s.keeper.offsetY - c.offsetY);
+          if (dist < 18) {
+            const px = s.lampX + c.offsetX;
+            const py = horizonY + 8 + c.offsetY;
+            s.inventory[c.type]++;
+            this.audio.playOilPickup();
+            if (c.type === "tools") {
+              if (s.hull < CONFIG.MAX_HULL) {
+                s.hull++;
+                this._renderHullIcons();
+                s.floatingTexts.push(new FloatingText(px, py - 14, "+1 HULL (TOOL)", "#6ec1ff"));
+              } else {
+                s.score += 100;
+                s.floatingTexts.push(new FloatingText(px, py - 14, "+100 TOOLS", "#6ec1ff"));
+              }
+              this._spawnBurst(px, py, 10, "#6ec1ff", 80, 40);
+            } else if (c.type === "elec") {
+              s.score += 60;
+              s.oil = Math.min(CONFIG.MAX_OIL, s.oil + 15);
+              s.floatingTexts.push(new FloatingText(px, py - 14, "+15% BEAM (ELEC)", "#ffe066"));
+              this._spawnBurst(px, py, 10, "#ffe066", 90, 20);
+            } else if (c.type === "parts") {
+              s.oil = Math.min(CONFIG.MAX_OIL, s.oil + 35);
+              s.score += 80;
+              s.floatingTexts.push(new FloatingText(px, py - 14, "+35% OIL (PART)", "#57d1a5"));
+              this._spawnBurst(px, py, 12, "#57d1a5", 85, 35);
+            } else {
+              s.materials++;
+              s.score += 40;
+              s.floatingTexts.push(new FloatingText(px, py - 14, "+1 MATERIAL", "#e6a96a"));
+              this._spawnBurst(px, py, 10, "#e6a96a", 75, 50);
+            }
+          } else {
+            remaining.push(c);
+          }
+        }
+        s.collectibles = remaining;
       }
 
       if (this.mode === "menu") {
