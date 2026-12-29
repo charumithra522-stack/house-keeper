@@ -1888,8 +1888,10 @@
       this.ui.saved.textContent = s.savedCount;
       this.ui.wave.textContent = s.wave;
       if (this.ui.timer) {
-        const rem = Math.max(0, Math.ceil(CONFIG.WAVE_DURATION_SEC - s.waveTimer));
+        const limit = this._getWaveTimeLimit(s.wave);
+        const rem = Math.max(0, Math.ceil(limit - s.waveTimer));
         this.ui.timer.textContent = `${rem}s`;
+        this.ui.timer.classList.toggle("low", rem <= 12);
       }
       if (this.ui.objective && s.restoration) {
         const nextComp = Object.values(s.restoration).find((c) => !c.fixed);
@@ -1912,6 +1914,10 @@
         this.ui.invParts.textContent = s.inventory.parts;
         this.ui.invMaterials.textContent = s.inventory.materials;
       }
+    }
+
+    _getWaveTimeLimit(wave) {
+      return Math.max(45, 85 - wave * 10);
     }
 
     _update(dt) {
@@ -2038,8 +2044,9 @@
             break;
           }
         }
-        if (target && holdingRepair) {
+        if (target && holdingRepair && s.oil > 1) {
           s.activeRepairTarget = target;
+          s.oil = Math.max(0, s.oil - 6 * dt);
           target.progress = Math.min(1, target.progress + dt * 0.45);
           if (target.progress >= 1) {
             target.fixed = true;
