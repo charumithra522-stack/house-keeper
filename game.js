@@ -149,12 +149,12 @@
           e.preventDefault();
         }
         this.keys.add(e.code);
-        if (e.code === "KeyP" || e.code === "Escape") {
-          onTogglePause();
-        } else if (e.code === "KeyM") {
-          onToggleMute();
-        }
-      });
+      if (e.code === "KeyP" || e.code === "Escape") {
+        onTogglePause();
+      } else if (e.code === "KeyM") {
+        onToggleMute();
+      }
+    });
 
       window.addEventListener("keyup", (e) => {
         this.keys.delete(e.code);
@@ -171,6 +171,22 @@
 
     isHighBeamRequested() {
       return this.pointerDown || this.keys.has("Space");
+    }
+
+    isKeeperLeft() {
+      return this.keys.has("KeyJ");
+    }
+
+    isKeeperRight() {
+      return this.keys.has("KeyL");
+    }
+
+    isInteractPressed() {
+      return this.keys.has("KeyE");
+    }
+
+    isRepairPressed() {
+      return this.keys.has("KeyR");
     }
   }
 
@@ -330,6 +346,90 @@
   }
 
   /* --------------------------------------------------------------------------
+   * Keeper (Player Character with Idle, Walking, Interacting & Repairing)
+   * ------------------------------------------------------------------------ */
+  class Keeper {
+    constructor(lampX, baseY) {
+      this.offsetX = 12; // Relative to lampX so resizing stays exact
+      this.x = lampX + this.offsetX;
+      this.y = baseY - 7;
+      this.facing = 1; // 1 = right, -1 = left
+      this.state = "idle"; // idle | walking | interacting | repairing
+      this.animTime = 0;
+      this.actionTimer = 0;
+      this.patrolTarget = 52;
+      this.patrolWait = 1.8;
+      this.minOffset = -72;
+      this.maxOffset = 78;
+      this.speed = 46;
+    }
+
+    syncToIsland(lampX, baseY) {
+      this.x = lampX + this.offsetX;
+      this.y = baseY - 7;
+    }
+
+    update(dt, lampX, baseY, moveDir, wantInteract, wantRepair, isMenu) {
+      this.animTime += dt;
+
+      if (wantRepair) {
+        this.state = "repairing";
+        this.actionTimer = Math.max(this.actionTimer, 0.9);
+      } else if (wantInteract) {
+        this.state = "interacting";
+        this.actionTimer = Math.max(this.actionTimer, 0.7);
+      }
+
+      if (this.actionTimer > 0) {
+        this.actionTimer = Math.max(0, this.actionTimer - dt);
+        if (this.actionTimer === 0) {
+          this.state = "idle";
+        }
+        this.syncToIsland(lampX, baseY);
+        return;
+      }
+
+      if (moveDir !== 0) {
+        this.facing = moveDir > 0 ? 1 : -1;
+        this.offsetX = Math.max(
+          this.minOffset,
+          Math.min(this.maxOffset, this.offsetX + moveDir * this.speed * dt)
+        );
+        this.state = "walking";
+      } else if (isMenu) {
+        // Gentle autonomous patrol between generator, tower door & repair station on menu
+        const dist = this.patrolTarget - this.offsetX;
+        if (Math.abs(dist) > 2) {
+          const dir = dist > 0 ? 1 : -1;
+          this.facing = dir;
+          this.offsetX += dir * (this.speed * 0.58) * dt;
+          this.state = "walking";
+        } else {
+          this.patrolWait -= dt;
+          if (this.patrolWait <= 0) {
+            if (Math.abs(this.offsetX - 52) < 8) {
+              this.state = "repairing";
+              this.actionTimer = 1.6;
+              this.patrolTarget = -50;
+            } else {
+              this.state = "interacting";
+              this.actionTimer = 1.2;
+              this.patrolTarget = 52;
+            }
+            this.patrolWait = 1.5;
+          } else {
+            this.state = "idle";
+          }
+        }
+      } else {
+        this.state = "idle";
+      }
+
+      this.syncToIsland(lampX, baseY);
+    }
+  }
+
+  /* --------------------------------------------------------------------------
    * Renderer (Layered HTML5 Canvas Drawing)
    * ------------------------------------------------------------------------ */
   class Renderer {
@@ -409,6 +509,9 @@
       this._drawFog(ctx, w, time, state.wave);
       this._drawBeam(ctx, state, w, h);
       this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam, time);
+      if (state.keeper) {
+        this._drawKeeper(ctx, state.keeper, time);
+      }
       this._drawParticles(ctx, state.particles);
       this._drawFloatingTexts(ctx, state.floatingTexts);
       if (state.wave >= 2) {
@@ -945,6 +1048,131 @@
       ctx.restore();
     }
 
+    _drawKeeper(ctx, keeper, time) {
+      const t = keeper.animTime;
+      const isWalk = keeper.state === "walking";
+      const isInteract = keeper.state === "interacting";
+      const isRepair = keeper.state === "repairing";
+
+      const bob = isWalk
+        ? Math.abs(Math.sin(t * 9.5)) * 2.4
+        : Math.sin(t * 2.6) * 0.7;
+      const legSwing = isWalk ? Math.sin(t * 9.5) * 4.5 : 0;
+      const armSwing = isWalk
+        ? -Math.sin(t * 9.5) * 0.45
+        : isInteract
+          ? -0.95 + Math.sin(t * 6) * 0.2
+          : isRepair
+            ? -0.6 + Math.sin(t * 14) * 0.75
+            : Math.sin(t * 2.6) * 0.06;
+
+      ctx.save();
+      ctx.translate(keeper.x, keeper.y - bob);
+      ctx.scale(keeper.facing, 1);
+
+      // Ground contact shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, bob + 1, 6, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Boots / legs
+      ctx.strokeStyle = "#1e2733";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-2, -7);
+      ctx.lineTo(-2 + legSwing, 0);
+      ctx.moveTo(2, -7);
+      ctx.lineTo(2 - legSwing, 0);
+      ctx.stroke();
+
+      // Yellow maritime raincoat torso
+      ctx.fillStyle = "#e5b53d";
+      ctx.beginPath();
+      ctx.moveTo(-4.8, -16);
+      ctx.lineTo(4.8, -16);
+      ctx.lineTo(6.2, -6);
+      ctx.lineTo(-6.2, -6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Raincoat dark trim
+      ctx.fillStyle = "#26384d";
+      ctx.fillRect(-5.4, -7.2, 10.8, 1.5);
+
+      // Back arm
+      ctx.save();
+      ctx.translate(0, -14);
+      ctx.rotate(armSwing * 0.5);
+      ctx.strokeStyle = "#c99a28";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(5, 5.5);
+      ctx.stroke();
+      ctx.restore();
+
+      // Head
+      ctx.fillStyle = "#f2cfb1";
+      ctx.beginPath();
+      ctx.arc(0, -19.5, 4.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eye
+      ctx.fillStyle = "#1b2430";
+      ctx.beginPath();
+      ctx.arc(1.8, -19.8, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sou'wester keeper hat
+      ctx.fillStyle = "#1c2d42";
+      ctx.beginPath();
+      ctx.ellipse(0, -22, 6, 1.8, -0.06, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, -22.2, 3.8, Math.PI, 0);
+      ctx.fill();
+
+      // Front arm + tool/lantern
+      ctx.save();
+      ctx.translate(1.5, -14);
+      ctx.rotate(armSwing);
+      ctx.strokeStyle = "#f0c34e";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(6.2, 4.5);
+      ctx.stroke();
+
+      if (isRepair) {
+        // Wrench in hand
+        ctx.strokeStyle = "#cbd8e6";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(6, 4.2);
+        ctx.lineTo(11, 2);
+        ctx.stroke();
+      } else if (isInteract) {
+        // Raised warm inspection lantern
+        ctx.fillStyle = "#ffd97d";
+        ctx.beginPath();
+        ctx.arc(7, 5, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Spark burst when repairing
+      if (isRepair && Math.sin(t * 22) > 0.35) {
+        ctx.fillStyle = "#ffe699";
+        ctx.beginPath();
+        ctx.arc(11.5, -10.5 + Math.sin(time * 30) * 1.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
     _drawParticles(ctx, particles) {
       for (const p of particles) {
         const alpha = Math.max(0, p.life / p.maxLife);
@@ -1090,6 +1318,7 @@
         shake: 0,
         shipSpawnTimer: 1.4,
         oilSpawnTimer: 9.5,
+        keeper: new Keeper(w * CONFIG.LIGHTHOUSE_X_RATIO, horizonY + 18),
         ships: [],
         reefs: this._generateReefs(w, h, horizonY, 3),
         oilCrates: [],
@@ -1177,6 +1406,10 @@
 
       this.state.lampX = nextW * CONFIG.LIGHTHOUSE_X_RATIO;
       this.state.lampY = horizonY - 94;
+
+      if (this.state.keeper) {
+        this.state.keeper.syncToIsland(this.state.lampX, horizonY + 18);
+      }
 
       if (this.state.reefs) {
         for (const reef of this.state.reefs) {
@@ -1328,6 +1561,20 @@
     _update(dt) {
       const s = this.state;
       const w = this.renderer.width;
+
+      const horizonY = this.renderer.height * CONFIG.HORIZON_RATIO;
+      if (s.keeper) {
+        const moveDir = (this.input.isKeeperRight() ? 1 : 0) - (this.input.isKeeperLeft() ? 1 : 0);
+        s.keeper.update(
+          dt,
+          s.lampX,
+          horizonY + 18,
+          this.mode === "playing" ? moveDir : 0,
+          this.mode === "playing" && this.input.isInteractPressed(),
+          this.mode === "playing" && this.input.isRepairPressed(),
+          this.mode === "menu"
+        );
+      }
 
       if (this.mode === "menu") {
         s.beamAngle = Math.PI * 0.5 + Math.sin(this.elapsedTime * 0.55) * 0.85;
