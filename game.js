@@ -1533,6 +1533,9 @@
         screenExit: document.getElementById("screen-exit"),
         screenPause: document.getElementById("screen-pause"),
         screenGameOver: document.getElementById("screen-gameover"),
+        screenLevelComplete: document.getElementById("screen-levelcomplete"),
+        completeScore: document.getElementById("complete-score"),
+        completeSaved: document.getElementById("complete-saved"),
         startBest: document.getElementById("start-best"),
         finalScore: document.getElementById("final-score"),
         finalSaved: document.getElementById("final-saved"),
@@ -1660,6 +1663,8 @@
       document.getElementById("btn-exit-back").addEventListener("click", () => this.showMainMenu());
       document.getElementById("btn-pause-menu").addEventListener("click", () => this.showMainMenu());
       document.getElementById("btn-gameover-menu").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-next-level").addEventListener("click", () => this.startGame(this.state.wave + 1));
+      document.getElementById("btn-complete-menu").addEventListener("click", () => this.showMainMenu());
 
       document.querySelectorAll(".level-tile").forEach((tile) => {
         tile.addEventListener("click", () => {
@@ -1677,6 +1682,7 @@
       this.ui.screenExit.classList.add("hidden");
       this.ui.screenPause.classList.add("hidden");
       this.ui.screenGameOver.classList.add("hidden");
+      if (this.ui.screenLevelComplete) this.ui.screenLevelComplete.classList.add("hidden");
     }
 
     _showOverlay(el) {
@@ -2019,6 +2025,15 @@
             this.audio.playShipGuided();
             this._spawnBurst(rx, ry, 16, "#57d1a5", 110, 50);
             s.floatingTexts.push(new FloatingText(rx, ry - 20, `${target.name.toUpperCase()} RESTORED!`, "#57d1a5"));
+
+            const allFixed = Object.values(s.restoration).every((c) => c.fixed);
+            if (allFixed && s.wave === 1 && this.ui.screenLevelComplete) {
+              this._saveBestScore(s.score);
+              this.mode = "paused";
+              if (this.ui.completeScore) this.ui.completeScore.textContent = s.score;
+              if (this.ui.completeSaved) this.ui.completeSaved.textContent = s.savedCount;
+              this._showOverlay(this.ui.screenLevelComplete);
+            }
           }
         }
       }
