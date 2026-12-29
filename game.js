@@ -595,8 +595,8 @@
         ctx.translate(sx, sy);
       }
 
-      this._drawSky(ctx, w, horizonY, time);
-      this._drawOcean(ctx, w, h, horizonY, time);
+      this._drawSky(ctx, w, horizonY, time, state.wave);
+      this._drawOcean(ctx, w, h, horizonY, time, state.wave);
       this._drawReefs(ctx, state.reefs, time);
       this._drawOilCrates(ctx, state.oilCrates, time);
       this._drawShips(ctx, state.ships, time);
@@ -618,18 +618,23 @@
       this._drawParticles(ctx, state.particles);
       this._drawFloatingTexts(ctx, state.floatingTexts);
       if (state.wave >= 2) {
-        this._drawRain(ctx, w, h, Math.min(1, (state.wave - 1) * 0.28));
+        this._drawRain(ctx, w, h, Math.min(1, (state.wave - 1) * 0.34));
+      }
+      if (state.lightningFlash > 0.01) {
+        ctx.fillStyle = `rgba(215, 232, 255, ${(state.lightningFlash * 0.32).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
       }
       this._drawVignette(ctx, w, h);
 
       ctx.restore();
     }
 
-    _drawSky(ctx, w, horizonY, time) {
+    _drawSky(ctx, w, horizonY, time, wave = 1) {
+      const storm = Math.min(1, Math.max(0, (wave - 1) * 0.32));
       const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
-      sky.addColorStop(0, "#040a14");
-      sky.addColorStop(0.55, "#0b1a30");
-      sky.addColorStop(1, "#162d4a");
+      sky.addColorStop(0, storm > 0.5 ? "#02050a" : "#040a14");
+      sky.addColorStop(0.55, storm > 0.5 ? "#07111f" : "#0b1a30");
+      sky.addColorStop(1, storm > 0.5 ? "#0d1f33" : "#162d4a");
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, horizonY + 2);
 
@@ -662,14 +667,18 @@
       ctx.arc(mx + 9, my - 5, 21, 0, Math.PI * 2);
       ctx.fill();
 
-      // Drifting layered clouds
+      // Drifting layered clouds (darker & faster in higher storm waves)
       if (this.clouds) {
+        const cloudBoost = 1 + storm * 1.4;
         for (const cl of this.clouds) {
-          const cx = ((cl.x + time * cl.speed) % (w + 260)) - 130;
+          const cx = ((cl.x + time * cl.speed * cloudBoost) % (w + 260)) - 130;
           ctx.save();
           ctx.translate(cx, cl.y);
           ctx.scale(cl.scale, cl.scale);
-          ctx.fillStyle = `rgba(145, 178, 214, ${cl.alpha.toFixed(3)})`;
+          ctx.fillStyle =
+            storm > 0.35
+              ? `rgba(62, 82, 108, ${(cl.alpha + storm * 0.16).toFixed(3)})`
+              : `rgba(145, 178, 214, ${cl.alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(-36, 6, 20, 0, Math.PI * 2);
           ctx.arc(-10, -4, 26, 0, Math.PI * 2);
@@ -698,7 +707,8 @@
       ctx.fill();
     }
 
-    _drawOcean(ctx, w, h, horizonY, time) {
+    _drawOcean(ctx, w, h, horizonY, time, wave = 1) {
+      const storm = Math.min(1, Math.max(0, (wave - 1) * 0.32));
       const sea = ctx.createLinearGradient(0, horizonY, 0, h);
       sea.addColorStop(0, "#102842");
       sea.addColorStop(0.45, "#0a1d33");
@@ -715,16 +725,20 @@
         ctx.fillRect(rx - rw * 0.5, y, rw, 2.5);
       }
 
-      // Animated wave lines
-      ctx.lineWidth = 1.4;
+      // Animated wave lines (stronger swell during storms)
+      ctx.lineWidth = 1.4 + storm * 0.6;
+      const ampScale = 1 + storm * 0.9;
+      const speedScale = 1 + storm * 0.85;
       for (let row = 0; row < 10; row++) {
         const yBase = horizonY + 20 + row * ((h - horizonY) / 10);
-        ctx.strokeStyle = `rgba(120, 175, 225, ${(0.05 + row * 0.01).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(120, 175, 225, ${(0.05 + row * 0.01 + storm * 0.03).toFixed(3)})`;
         ctx.beginPath();
         for (let x = 0; x <= w; x += 28) {
           const y =
             yBase +
-            Math.sin(x * 0.016 + time * (1.2 + row * 0.08) + row) * (2.5 + row * 0.45);
+            Math.sin(x * 0.016 + time * (1.2 + row * 0.08) * speedScale + row) *
+              (2.5 + row * 0.45) *
+              ampScale;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
@@ -1546,6 +1560,8 @@
         targetBeamAngle: Math.PI * 0.3,
         highBeam: false,
         shake: 0,
+        lightningFlash: 0,
+        lightningTimer: 7.5,
         shipSpawnTimer: 1.4,
         oilSpawnTimer: 9.5,
         mode: "menu",
@@ -2153,6 +2169,15 @@
       s.floatingTexts = s.floatingTexts.filter((ft) => ft.life > 0);
 
       s.shake = Math.max(0, s.shake - dt * 24);
+      s.lightningFlash = Math.max(0, s.lightningFlash - dt * 3.8);
+      if (s.wave >= 2) {
+        s.lightningTimer -= dt;
+        if (s.lightningTimer <= 0) {
+          s.lightningFlash = 0.85;
+          s.shake = Math.max(s.shake, 3.2);
+          s.lightningTimer = Math.max(4.5, 11 - s.wave * 1.4) + Math.random() * 4;
+        }
+      }
       this._updateHud();
     }
 
