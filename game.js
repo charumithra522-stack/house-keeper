@@ -2060,10 +2060,18 @@
 
             const allFixed = Object.values(s.restoration).every((c) => c.fixed);
             if (allFixed) {
+              const timeLeft = Math.max(0, Math.ceil(CONFIG.WAVE_DURATION_SEC - s.waveTimer));
+              const timeBonus = timeLeft * 10;
+              const hullBonus = s.hull * 50;
+              s.score += timeBonus + hullBonus;
+              s.floatingTexts.push(
+                new FloatingText(s.lampX, horizonY - 56, `BONUS +${timeBonus + hullBonus}`, "#ffd97d")
+              );
               this.completedLevels.add(s.wave);
               this.unlockedLevel = Math.max(this.unlockedLevel, Math.min(4, s.wave + 1));
               this._refreshLevelTiles();
               this._saveBestScore(s.score);
+              this._updateHud();
               this.mode = "paused";
               if (s.wave >= 4 && this.ui.screenVictory) {
                 this.audio.playWaveUp();
