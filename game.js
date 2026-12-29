@@ -145,16 +145,16 @@
       });
 
       window.addEventListener("keydown", (e) => {
-        if (["ArrowLeft", "ArrowRight", "Space", " "].includes(e.key) || e.code === "Space") {
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", " "].includes(e.key) || e.code === "Space") {
           e.preventDefault();
         }
         this.keys.add(e.code);
-      if (e.code === "KeyP" || e.code === "Escape") {
-        onTogglePause();
-      } else if (e.code === "KeyM") {
-        onToggleMute();
-      }
-    });
+        if (e.code === "KeyP" || e.code === "Escape") {
+          onTogglePause();
+        } else if (e.code === "KeyM") {
+          onToggleMute();
+        }
+      });
 
       window.addEventListener("keyup", (e) => {
         this.keys.delete(e.code);
@@ -174,11 +174,19 @@
     }
 
     isKeeperLeft() {
-      return this.keys.has("KeyJ");
+      return this.keys.has("ArrowLeft") || this.keys.has("KeyA") || this.keys.has("KeyJ");
     }
 
     isKeeperRight() {
-      return this.keys.has("KeyL");
+      return this.keys.has("ArrowRight") || this.keys.has("KeyD") || this.keys.has("KeyL");
+    }
+
+    isKeeperUp() {
+      return this.keys.has("ArrowUp") || this.keys.has("KeyW");
+    }
+
+    isKeeperDown() {
+      return this.keys.has("ArrowDown") || this.keys.has("KeyS");
     }
 
     isInteractPressed() {
@@ -350,26 +358,59 @@
    * ------------------------------------------------------------------------ */
   class Keeper {
     constructor(lampX, baseY) {
-      this.offsetX = 12; // Relative to lampX so resizing stays exact
+      this.offsetX = 0; // Relative to lampX so resizing stays exact
+      this.offsetY = 6; // Depth on island terrace relative to baseY - 9
+      this.vx = 0;
+      this.vy = 0;
       this.x = lampX + this.offsetX;
-      this.y = baseY - 7;
+      this.y = baseY - 9 + this.offsetY;
       this.facing = 1; // 1 = right, -1 = left
       this.state = "idle"; // idle | walking | interacting | repairing
       this.animTime = 0;
       this.actionTimer = 0;
       this.patrolTarget = 52;
       this.patrolWait = 1.8;
-      this.minOffset = -72;
-      this.maxOffset = 78;
-      this.speed = 46;
+
+      // Playable island boundaries (keeps keeper on solid ground/beach ledge)
+      this.minOffsetX = -96;
+      this.maxOffsetX = 104;
+      this.minOffsetY = -12;
+      this.maxOffsetY = 18;
+      this.radiusX = 6;
+      this.radiusY = 4;
+
+      this.maxSpeed = 68;
+      this.accel = 420;
+      this.friction = 10;
+
+      // Solid obstacle footprints (relative to lampX, baseY - 9)
+      this.obstacles = [
+        { minX: -66, maxX: -32, minY: -22, maxY: 0 }, // Generator shed
+        { minX: -22, maxX: 22, minY: -22, maxY: 0 },  // Lighthouse tower walls
+        { minX: 30, maxX: 76, minY: -22, maxY: 0 },   // Repair station workshop
+      ];
     }
 
     syncToIsland(lampX, baseY) {
       this.x = lampX + this.offsetX;
-      this.y = baseY - 7;
+      this.y = baseY - 9 + this.offsetY;
     }
 
-    update(dt, lampX, baseY, moveDir, wantInteract, wantRepair, isMenu) {
+    _hitsObstacle(ox, oy) {
+      for (const box of this.obstacles) {
+        if (
+          ox + this.radiusX > box.minX &&
+          ox - this.radiusX < box.maxX &&
+          oy + this.radiusY > box.minY &&
+          oy - this.radiusY < box.maxY
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    update(dt, lampX, baseY, moveX, moveY, wantInteract, wantRepair, isMenu) {
       this.animTime += dt;
 
       if (wantRepair) {
@@ -381,6 +422,8 @@
       }
 
       if (this.actionTimer > 0) {
+        this.vx *= Math.max(0, 1 - this.friction * dt);
+        this.vy *= Math.max(0, 1 - this.friction * dt);
         this.actionTimer = Math.max(0, this.actionTimer - dt);
         if (this.actionTimer === 0) {
           this.state = "idle";
@@ -389,22 +432,39 @@
         return;
       }
 
-      if (moveDir !== 0) {
-        this.facing = moveDir > 0 ? 1 : -1;
-        this.offsetX = Math.max(
-          this.minOffset,
-          Math.min(this.maxOffset, this.offsetX + moveDir * this.speed * dt)
-        );
+      let ix = moveX;
+      let iy = moveY;
+
+      // Normalize diagonal input
+      const mag = Math.hypot(ix, iy);
+      if (mag > 1) {
+        ix /= mag;
+        iy /= mag;
+      }
+
+      if (mag > 0.01) {
+        if (Math.abs(ix) > 0.01) this.facing = ix > 0 ? 1 : -1;
+        this.vx += ix * this.accel * dt;
+        this.vy += iy * (this.accel * 0.75) * dt;
+        const speed = Math.hypot(this.vx, this.vy);
+        if (speed > this.maxSpeed) {
+          this.vx = (this.vx / speed) * this.maxSpeed;
+          this.vy = (this.vy / speed) * this.maxSpeed;
+        }
         this.state = "walking";
       } else if (isMenu) {
-        // Gentle autonomous patrol between generator, tower door & repair station on menu
+        // Gentle autonomous patrol along the front path on the main menu
+        this.offsetY += (6 - this.offsetY) * Math.min(1, dt * 4);
         const dist = this.patrolTarget - this.offsetX;
         if (Math.abs(dist) > 2) {
           const dir = dist > 0 ? 1 : -1;
           this.facing = dir;
-          this.offsetX += dir * (this.speed * 0.58) * dt;
+          this.vx = dir * (this.maxSpeed * 0.42);
+          this.vy = 0;
           this.state = "walking";
         } else {
+          this.vx = 0;
+          this.vy = 0;
           this.patrolWait -= dt;
           if (this.patrolWait <= 0) {
             if (Math.abs(this.offsetX - 52) < 8) {
@@ -422,7 +482,31 @@
           }
         }
       } else {
-        this.state = "idle";
+        const damp = Math.max(0, 1 - this.friction * dt);
+        this.vx *= damp;
+        this.vy *= damp;
+        if (Math.hypot(this.vx, this.vy) < 4) {
+          this.vx = 0;
+          this.vy = 0;
+          this.state = "idle";
+        } else {
+          this.state = "walking";
+        }
+      }
+
+      // Axis-separated movement with boundary clamp & solid wall collision
+      const nextX = Math.max(this.minOffsetX, Math.min(this.maxOffsetX, this.offsetX + this.vx * dt));
+      if (!this._hitsObstacle(nextX, this.offsetY)) {
+        this.offsetX = nextX;
+      } else {
+        this.vx = 0;
+      }
+
+      const nextY = Math.max(this.minOffsetY, Math.min(this.maxOffsetY, this.offsetY + this.vy * dt));
+      if (!this._hitsObstacle(this.offsetX, nextY)) {
+        this.offsetY = nextY;
+      } else {
+        this.vy = 0;
       }
 
       this.syncToIsland(lampX, baseY);
@@ -1564,12 +1648,14 @@
 
       const horizonY = this.renderer.height * CONFIG.HORIZON_RATIO;
       if (s.keeper) {
-        const moveDir = (this.input.isKeeperRight() ? 1 : 0) - (this.input.isKeeperLeft() ? 1 : 0);
+        const moveX = (this.input.isKeeperRight() ? 1 : 0) - (this.input.isKeeperLeft() ? 1 : 0);
+        const moveY = (this.input.isKeeperDown() ? 1 : 0) - (this.input.isKeeperUp() ? 1 : 0);
         s.keeper.update(
           dt,
           s.lampX,
           horizonY + 18,
-          this.mode === "playing" ? moveDir : 0,
+          this.mode === "playing" ? moveX : 0,
+          this.mode === "playing" ? moveY : 0,
           this.mode === "playing" && this.input.isInteractPressed(),
           this.mode === "playing" && this.input.isRepairPressed(),
           this.mode === "menu"
@@ -1583,12 +1669,8 @@
 
       if (this.mode !== "playing") return;
 
-      // Beam aiming
-      const turnDir = (this.input.isTurnRight() ? 1 : 0) - (this.input.isTurnLeft() ? 1 : 0);
-      if (turnDir !== 0) {
-        this.input.pointerActive = false;
-        s.targetBeamAngle += turnDir * CONFIG.KEYBOARD_TURN_SPEED * dt;
-      } else if (this.input.pointerActive) {
+      // Beam aiming (mouse / touch smoothly guides the lantern beam)
+      if (this.input.pointerActive) {
         s.targetBeamAngle = Math.atan2(this.input.pointerY - s.lampY, this.input.pointerX - s.lampX);
       }
       let angleDiff = s.targetBeamAngle - s.beamAngle;
