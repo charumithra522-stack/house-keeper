@@ -1549,6 +1549,8 @@
       this.selectedWave = 1;
 
       this.mode = "menu"; // menu | playing | paused | gameover
+      this.unlockedLevel = 1;
+      this.completedLevels = new Set();
       this.bestScore = this._loadBestScore();
       this.ui.startBest.textContent = this.bestScore;
 
@@ -1660,7 +1662,10 @@
       // Main menu navigation
       document.getElementById("btn-instructions").addEventListener("click", () => this._showOverlay(this.ui.screenInstructions));
       document.getElementById("btn-instructions-back").addEventListener("click", () => this.showMainMenu());
-      document.getElementById("btn-levels").addEventListener("click", () => this._showOverlay(this.ui.screenLevels));
+      document.getElementById("btn-levels").addEventListener("click", () => {
+        this._refreshLevelTiles();
+        this._showOverlay(this.ui.screenLevels);
+      });
       document.getElementById("btn-levels-back").addEventListener("click", () => this.showMainMenu());
       document.getElementById("btn-menu-sound").addEventListener("click", () => this.toggleMute());
       document.getElementById("btn-exit").addEventListener("click", () => this._showOverlay(this.ui.screenExit));
@@ -1675,9 +1680,29 @@
       document.querySelectorAll(".level-tile").forEach((tile) => {
         tile.addEventListener("click", () => {
           const wave = Number(tile.dataset.wave) || 1;
+          if (wave > this.unlockedLevel) return;
           this.selectedWave = wave;
           this.startGame(wave);
         });
+      });
+    }
+
+    _refreshLevelTiles() {
+      document.querySelectorAll(".level-tile").forEach((tile) => {
+        const wave = Number(tile.dataset.wave) || 1;
+        const locked = wave > this.unlockedLevel;
+        const done = this.completedLevels.has(wave);
+        tile.classList.toggle("locked", locked);
+        tile.classList.toggle("completed", done);
+        tile.disabled = locked;
+        const numEl = tile.querySelector(".level-num");
+        if (numEl) {
+          numEl.textContent = locked
+            ? `Level ${wave} 🔒`
+            : done
+              ? `Level ${wave} ✓`
+              : `Level ${wave}`;
+        }
       });
     }
 
@@ -2035,6 +2060,9 @@
 
             const allFixed = Object.values(s.restoration).every((c) => c.fixed);
             if (allFixed) {
+              this.completedLevels.add(s.wave);
+              this.unlockedLevel = Math.max(this.unlockedLevel, Math.min(4, s.wave + 1));
+              this._refreshLevelTiles();
               this._saveBestScore(s.score);
               this.mode = "paused";
               if (s.wave >= 4 && this.ui.screenVictory) {
