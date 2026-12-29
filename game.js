@@ -364,6 +364,14 @@
         phase: Math.random() * Math.PI * 2,
       }));
 
+      this.clouds = Array.from({ length: 6 }, (_, i) => ({
+        x: (i / 6) * this.width + Math.random() * 90,
+        y: horizonY * (0.16 + (i % 3) * 0.2),
+        scale: 0.75 + Math.random() * 0.75,
+        speed: 6 + Math.random() * 8,
+        alpha: 0.14 + Math.random() * 0.1,
+      }));
+
       this.fogBands = Array.from({ length: 4 }, (_, i) => ({
         x: Math.random() * this.width,
         y: horizonY + 18 + i * ((this.height - horizonY) * 0.18),
@@ -400,7 +408,7 @@
       this._drawShips(ctx, state.ships, time);
       this._drawFog(ctx, w, time, state.wave);
       this._drawBeam(ctx, state, w, h);
-      this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam);
+      this._drawLighthouse(ctx, state.lampX, state.lampY, horizonY, state.highBeam, time);
       this._drawParticles(ctx, state.particles);
       this._drawFloatingTexts(ctx, state.floatingTexts);
       if (state.wave >= 2) {
@@ -447,6 +455,24 @@
       ctx.beginPath();
       ctx.arc(mx + 9, my - 5, 21, 0, Math.PI * 2);
       ctx.fill();
+
+      // Drifting layered clouds
+      if (this.clouds) {
+        for (const cl of this.clouds) {
+          const cx = ((cl.x + time * cl.speed) % (w + 260)) - 130;
+          ctx.save();
+          ctx.translate(cx, cl.y);
+          ctx.scale(cl.scale, cl.scale);
+          ctx.fillStyle = `rgba(145, 178, 214, ${cl.alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(-36, 6, 20, 0, Math.PI * 2);
+          ctx.arc(-10, -4, 26, 0, Math.PI * 2);
+          ctx.arc(20, 0, 22, 0, Math.PI * 2);
+          ctx.arc(42, 8, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
 
       // Distant coastline silhouette
       ctx.fillStyle = "#091526";
@@ -692,53 +718,221 @@
       ctx.restore();
     }
 
-    _drawLighthouse(ctx, lampX, lampY, horizonY, highBeam) {
+    _drawLighthouse(ctx, lampX, lampY, horizonY, highBeam, time = 0) {
       const baseY = horizonY + 18;
       ctx.save();
 
-      // Rocky headland island
-      ctx.fillStyle = "#101c2b";
+      // 1. Shoreline foam hugging the island beach
+      const foamPulse = Math.sin(time * 2.4) * 3;
+      ctx.fillStyle = "rgba(180, 220, 245, 0.2)";
       ctx.beginPath();
-      ctx.moveTo(lampX - 88, baseY + 16);
-      ctx.quadraticCurveTo(lampX - 42, baseY - 14, lampX, baseY - 10);
-      ctx.quadraticCurveTo(lampX + 44, baseY - 16, lampX + 92, baseY + 18);
+      ctx.ellipse(lampX + 4, baseY + 18, 152 + foamPulse, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Sandy beach cove along base of island
+      const sandGrad = ctx.createLinearGradient(lampX - 135, baseY, lampX + 135, baseY + 22);
+      sandGrad.addColorStop(0, "#5e503d");
+      sandGrad.addColorStop(0.5, "#877153");
+      sandGrad.addColorStop(1, "#524535");
+      ctx.fillStyle = sandGrad;
+      ctx.beginPath();
+      ctx.moveTo(lampX - 142, baseY + 20);
+      ctx.quadraticCurveTo(lampX - 72, baseY + 2, lampX, baseY + 6);
+      ctx.quadraticCurveTo(lampX + 76, baseY + 2, lampX + 144, baseY + 20);
       ctx.closePath();
       ctx.fill();
 
-      // Tower body
+      // 3. Wooden dock / pier extending right into water
+      ctx.fillStyle = "#3d2c1e";
+      ctx.fillRect(lampX + 106, baseY + 11, 58, 5);
+      ctx.fillStyle = "#291d14";
+      for (let px = 112; px <= 160; px += 16) {
+        ctx.fillRect(lampX + px, baseY + 12, 4, 15);
+      }
+      // Small mooring bollard
+      ctx.fillStyle = "#5a4636";
+      ctx.fillRect(lampX + 154, baseY + 6, 4, 6);
+
+      // 4. Layered rocky cliff island ground
+      ctx.fillStyle = "#122030";
+      ctx.beginPath();
+      ctx.moveTo(lampX - 122, baseY + 16);
+      ctx.quadraticCurveTo(lampX - 88, baseY - 22, lampX - 38, baseY - 14);
+      ctx.quadraticCurveTo(lampX, baseY - 22, lampX + 42, baseY - 14);
+      ctx.quadraticCurveTo(lampX + 94, baseY - 20, lampX + 120, baseY + 16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lighter cliff face highlight / rocky ledge
+      ctx.fillStyle = "#1e3247";
+      ctx.beginPath();
+      ctx.moveTo(lampX - 96, baseY + 10);
+      ctx.quadraticCurveTo(lampX - 42, baseY - 12, lampX + 6, baseY - 8);
+      ctx.quadraticCurveTo(lampX + 54, baseY - 14, lampX + 96, baseY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Grassy top edge
+      ctx.fillStyle = "#26473b";
+      ctx.beginPath();
+      ctx.ellipse(lampX, baseY - 10, 88, 7, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+
+      // Scattered rocks / boulders
+      ctx.fillStyle = "#314254";
+      ctx.beginPath();
+      ctx.arc(lampX - 110, baseY + 12, 7, Math.PI, 0);
+      ctx.arc(lampX - 98, baseY + 14, 5, Math.PI, 0);
+      ctx.arc(lampX + 96, baseY + 12, 6, Math.PI, 0);
+      ctx.fill();
+
+      // 5. Coastal pine trees (left & right decorations)
+      const drawPine = (tx, ty, h) => {
+        ctx.fillStyle = "#3a291c";
+        ctx.fillRect(tx - 2, ty - 6, 4, 8);
+        ctx.fillStyle = "#19362d";
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - h);
+        ctx.lineTo(tx - 10, ty - 6);
+        ctx.lineTo(tx + 10, ty - 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#234a3d";
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - h + 3);
+        ctx.lineTo(tx - 8, ty - h * 0.45);
+        ctx.lineTo(tx + 8, ty - h * 0.45);
+        ctx.closePath();
+        ctx.fill();
+      };
+      drawPine(lampX - 96, baseY - 6, 26);
+      drawPine(lampX - 82, baseY - 7, 20);
+      drawPine(lampX + 92, baseY - 6, 24);
+
+      // 6. Generator Area (Left side of island)
+      const genX = lampX - 66;
+      const genY = baseY - 9;
+      ctx.fillStyle = "#2c3947";
+      ctx.fillRect(genX, genY - 22, 34, 22);
+      // Sloped metal roof
+      ctx.fillStyle = "#485869";
+      ctx.beginPath();
+      ctx.moveTo(genX - 3, genY - 22);
+      ctx.lineTo(genX + 37, genY - 22);
+      ctx.lineTo(genX + 34, genY - 27);
+      ctx.lineTo(genX, genY - 27);
+      ctx.closePath();
+      ctx.fill();
+      // Generator door
+      ctx.fillStyle = "#1b242e";
+      ctx.fillRect(genX + 5, genY - 14, 10, 14);
+      // Fuel tank cylinder
+      ctx.fillStyle = "#b55d35";
+      ctx.fillRect(genX + 20, genY - 13, 9, 13);
+      // Exhaust pipe & pulsing power light
+      ctx.fillStyle = "#627487";
+      ctx.fillRect(genX + 28, genY - 34, 3, 12);
+      const genLight = 0.55 + 0.45 * Math.sin(time * 5);
+      ctx.fillStyle = `rgba(87, 209, 165, ${genLight.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(genX + 18, genY - 18, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7. Repair Station Workshop (Right side of island)
+      const repX = lampX + 30;
+      const repY = baseY - 9;
+      ctx.fillStyle = "#4a3c32";
+      ctx.fillRect(repX, repY - 24, 46, 24);
+      // Pitched timber roof
+      ctx.fillStyle = "#7a3b2e";
+      ctx.beginPath();
+      ctx.moveTo(repX - 4, repY - 24);
+      ctx.lineTo(repX + 23, repY - 36);
+      ctx.lineTo(repX + 50, repY - 24);
+      ctx.closePath();
+      ctx.fill();
+      // Workshop door
+      ctx.fillStyle = "#291f19";
+      ctx.fillRect(repX + 8, repY - 16, 11, 16);
+      ctx.fillStyle = "#d9b36a";
+      ctx.beginPath();
+      ctx.arc(repX + 16, repY - 8, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Warm lit workshop window
+      ctx.fillStyle = "#ffd97d";
+      ctx.fillRect(repX + 26, repY - 16, 12, 9);
+      ctx.strokeStyle = "#3a2d24";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(repX + 26, repY - 16, 12, 9);
+
+      // Small harbor path lantern post
+      const postX = lampX + 82;
+      ctx.fillStyle = "#23303d";
+      ctx.fillRect(postX, baseY - 22, 2, 16);
+      ctx.fillStyle = "#ffe08a";
+      ctx.beginPath();
+      ctx.arc(postX + 1, baseY - 23, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 8. Lighthouse Stone Foundation
+      ctx.fillStyle = "#3a4a5c";
+      ctx.fillRect(lampX - 25, baseY - 12, 50, 9);
+
+      // 9. Lighthouse Tower Body
       ctx.fillStyle = "#e4ecf5";
       ctx.beginPath();
-      ctx.moveTo(lampX - 21, baseY - 4);
+      ctx.moveTo(lampX - 21, baseY - 10);
       ctx.lineTo(lampX - 13, lampY + 10);
       ctx.lineTo(lampX + 13, lampY + 10);
-      ctx.lineTo(lampX + 21, baseY - 4);
+      ctx.lineTo(lampX + 21, baseY - 10);
       ctx.closePath();
       ctx.fill();
 
       // Red stripes
       ctx.fillStyle = "#c94a38";
       ctx.beginPath();
-      ctx.moveTo(lampX - 18.8, baseY - 22);
-      ctx.lineTo(lampX - 16.4, baseY - 42);
-      ctx.lineTo(lampX + 16.4, baseY - 42);
-      ctx.lineTo(lampX + 18.8, baseY - 22);
+      ctx.moveTo(lampX - 19, baseY - 26);
+      ctx.lineTo(lampX - 16.5, baseY - 46);
+      ctx.lineTo(lampX + 16.5, baseY - 46);
+      ctx.lineTo(lampX + 19, baseY - 26);
       ctx.closePath();
       ctx.fill();
 
-      // Gallery deck & lantern room
+      ctx.beginPath();
+      ctx.moveTo(lampX - 15.2, baseY - 62);
+      ctx.lineTo(lampX - 13.8, baseY - 76);
+      ctx.lineTo(lampX + 13.8, baseY - 76);
+      ctx.lineTo(lampX + 15.2, baseY - 62);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lighthouse Entrance Door & Window
+      ctx.fillStyle = "#2b3847";
+      ctx.beginPath();
+      ctx.roundRect(lampX - 5, baseY - 23, 10, 13, [4, 4, 0, 0]);
+      ctx.fill();
+      ctx.fillStyle = "#ffd97d";
+      ctx.fillRect(lampX - 3.5, baseY - 58, 7, 9);
+
+      // Gallery deck & railing
       ctx.fillStyle = "#1c2c40";
-      ctx.fillRect(lampX - 16, lampY + 6, 32, 6);
+      ctx.fillRect(lampX - 17, lampY + 6, 34, 6);
+      ctx.strokeStyle = "#95abc2";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lampX - 17, lampY + 3, 34, 3);
       ctx.fillRect(lampX - 11, lampY - 8, 22, 14);
 
-      // Dome roof
+      // Dome roof & lightning finial
       ctx.fillStyle = "#c94a38";
       ctx.beginPath();
       ctx.arc(lampX, lampY - 8, 12, Math.PI, 0);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = "#d9e4f0";
+      ctx.fillRect(lampX - 1, lampY - 26, 2, 7);
 
       // Lantern core glow
-      const coreR = highBeam ? 26 : 18;
+      const coreR = highBeam ? 28 : 19;
       const coreGrad = ctx.createRadialGradient(lampX, lampY, 2, lampX, lampY, coreR);
       coreGrad.addColorStop(0, "rgba(255, 252, 220, 1)");
       coreGrad.addColorStop(0.5, "rgba(255, 220, 120, 0.7)");
