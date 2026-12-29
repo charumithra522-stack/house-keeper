@@ -829,7 +829,11 @@
         oilText: document.getElementById("hud-oil-text"),
         lives: document.getElementById("hud-lives"),
         muteIcon: document.getElementById("mute-icon"),
+        menuSoundBtn: document.getElementById("btn-menu-sound"),
         screenStart: document.getElementById("screen-start"),
+        screenInstructions: document.getElementById("screen-instructions"),
+        screenLevels: document.getElementById("screen-levels"),
+        screenExit: document.getElementById("screen-exit"),
         screenPause: document.getElementById("screen-pause"),
         screenGameOver: document.getElementById("screen-gameover"),
         startBest: document.getElementById("start-best"),
@@ -838,6 +842,7 @@
         finalWave: document.getElementById("final-wave"),
         finalBest: document.getElementById("final-best"),
       };
+      this.selectedWave = 1;
 
       this.mode = "menu"; // menu | playing | paused | gameover
       this.bestScore = this._loadBestScore();
@@ -918,12 +923,52 @@
     }
 
     _bindButtons() {
-      document.getElementById("btn-start").addEventListener("click", () => this.startGame());
-      document.getElementById("btn-restart").addEventListener("click", () => this.startGame());
-      document.getElementById("btn-restart-pause").addEventListener("click", () => this.startGame());
+      document.getElementById("btn-start").addEventListener("click", () => this.startGame(this.selectedWave));
+      document.getElementById("btn-restart").addEventListener("click", () => this.startGame(this.selectedWave));
+      document.getElementById("btn-restart-pause").addEventListener("click", () => this.startGame(this.state.wave));
       document.getElementById("btn-resume").addEventListener("click", () => this.resumeGame());
       document.getElementById("btn-pause").addEventListener("click", () => this.togglePause());
       document.getElementById("btn-mute").addEventListener("click", () => this.toggleMute());
+
+      // Main menu navigation
+      document.getElementById("btn-instructions").addEventListener("click", () => this._showOverlay(this.ui.screenInstructions));
+      document.getElementById("btn-instructions-back").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-levels").addEventListener("click", () => this._showOverlay(this.ui.screenLevels));
+      document.getElementById("btn-levels-back").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-menu-sound").addEventListener("click", () => this.toggleMute());
+      document.getElementById("btn-exit").addEventListener("click", () => this._showOverlay(this.ui.screenExit));
+      document.getElementById("btn-exit-back").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-pause-menu").addEventListener("click", () => this.showMainMenu());
+      document.getElementById("btn-gameover-menu").addEventListener("click", () => this.showMainMenu());
+
+      document.querySelectorAll(".level-tile").forEach((tile) => {
+        tile.addEventListener("click", () => {
+          const wave = Number(tile.dataset.wave) || 1;
+          this.selectedWave = wave;
+          this.startGame(wave);
+        });
+      });
+    }
+
+    _hideAllOverlays() {
+      this.ui.screenStart.classList.add("hidden");
+      this.ui.screenInstructions.classList.add("hidden");
+      this.ui.screenLevels.classList.add("hidden");
+      this.ui.screenExit.classList.add("hidden");
+      this.ui.screenPause.classList.add("hidden");
+      this.ui.screenGameOver.classList.add("hidden");
+    }
+
+    _showOverlay(el) {
+      this._hideAllOverlays();
+      el.classList.remove("hidden");
+    }
+
+    showMainMenu() {
+      this.mode = "menu";
+      this.ui.hud.classList.add("hidden");
+      this.ui.startBest.textContent = this.bestScore;
+      this._showOverlay(this.ui.screenStart);
     }
 
     _handleResize() {
@@ -960,13 +1005,21 @@
       }
     }
 
-    startGame() {
+    startGame(startWave = 1) {
       this.audio.unlock();
       this.state = this._createFreshState();
+      this.state.wave = startWave;
+      if (startWave > 1) {
+        const extraReefs = this._generateReefs(
+          this.renderer.width,
+          this.renderer.height,
+          this.renderer.height * CONFIG.HORIZON_RATIO,
+          Math.min(3, startWave - 1)
+        );
+        this.state.reefs.push(...extraReefs);
+      }
       this.mode = "playing";
-      this.ui.screenStart.classList.add("hidden");
-      this.ui.screenPause.classList.add("hidden");
-      this.ui.screenGameOver.classList.add("hidden");
+      this._hideAllOverlays();
       this.ui.hud.classList.remove("hidden");
       this._updateHud();
       this._renderHullIcons();
@@ -994,6 +1047,9 @@
       this.audio.unlock();
       const muted = this.audio.toggleMute();
       this.ui.muteIcon.textContent = muted ? "🔇" : "🔊";
+      if (this.ui.menuSoundBtn) {
+        this.ui.menuSoundBtn.textContent = muted ? "Sound: OFF" : "Sound: ON";
+      }
     }
 
     _triggerGameOver() {

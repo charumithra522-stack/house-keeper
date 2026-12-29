@@ -192,19 +192,134 @@ body {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(4, 10, 20, 0.62);
-  backdrop-filter: blur(6px);
+  background: rgba(4, 10, 20, 0.56);
+  backdrop-filter: blur(5px);
   z-index: 20;
+  animation: overlayFadeIn 0.25s ease both;
+}
+
+.menu-overlay {
+  background: radial-gradient(circle at 50% 42%, rgba(4, 10, 20, 0.22), rgba(4, 10, 20, 0.68));
+  backdrop-filter: blur(2px);
+}
+
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cardSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .card {
   width: min(520px, 100%);
   padding: 32px 30px;
   text-align: center;
-  background: linear-gradient(180deg, rgba(13, 27, 48, 0.95), rgba(7, 15, 28, 0.95));
+  background: linear-gradient(180deg, rgba(13, 27, 48, 0.9), rgba(7, 15, 28, 0.92));
   border: 1px solid rgba(186, 214, 245, 0.22);
   border-radius: 20px;
   box-shadow: var(--shadow-lg);
+  animation: cardSlideIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.menu-card {
+  width: min(440px, 100%);
+}
+
+.glow-title {
+  text-shadow: 0 0 28px rgba(255, 217, 125, 0.28);
+}
+
+.menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 6px;
+}
+
+.menu-btn {
+  width: 100%;
+}
+
+.menu-row-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.menu-btn-small {
+  padding: 11px 14px;
+  font-size: 14px;
+}
+
+.danger-ghost:hover {
+  border-color: rgba(240, 101, 87, 0.65);
+  color: #ffb2aa;
+}
+
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.levels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.level-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(186, 214, 245, 0.2);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.level-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-gold);
+  background: rgba(255, 217, 125, 0.1);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+.level-num {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+.level-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.level-meta {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .card.compact {
