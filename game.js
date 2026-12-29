@@ -609,6 +609,9 @@
       if (state.collectibles && state.collectibles.length > 0) {
         this._drawCollectibles(ctx, state.collectibles, state.lampX, horizonY + 18, time);
       }
+      if (state.lightningHazards && state.lightningHazards.length > 0 && state.mode === "playing") {
+        this._drawLightningHazards(ctx, state.lightningHazards, state.lampX, horizonY + 18, time);
+      }
       if (state.nearbyInteractable && state.mode === "playing") {
         this._drawInteractPrompt(ctx, state.nearbyInteractable, state.lampX, horizonY + 18, time);
       }
@@ -1194,6 +1197,32 @@
       ctx.restore();
     }
 
+    _drawLightningHazards(ctx, hazards, lampX, baseY, time) {
+      for (const hz of hazards) {
+        const hx = lampX + hz.offsetX;
+        const hy = baseY - 2;
+        const ratio = Math.max(0, Math.min(1, 1 - hz.timer / hz.duration));
+        ctx.save();
+        // Ground telegraph ring
+        ctx.strokeStyle = ratio > 0.7 ? "#ff6b5c" : "#ffd97d";
+        ctx.fillStyle = `rgba(255, 107, 92, ${(0.08 + ratio * 0.28).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(hx, hy, hz.radius, hz.radius * 0.36, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Warning bolt icon pulsing above zone
+        const pulse = 0.65 + 0.35 * Math.sin(time * 16);
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = ratio > 0.7 ? "#ff6b5c" : "#ffe066";
+        ctx.font = "700 14px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("⚡", hx, hy - 14 - Math.sin(time * 8) * 2);
+        ctx.restore();
+      }
+    }
+
     _drawCollectibles(ctx, collectibles, lampX, baseY, time) {
       const styleMap = {
         tools: { color: "#6ec1ff", icon: "🔧" },
@@ -1562,6 +1591,9 @@
         shake: 0,
         lightningFlash: 0,
         lightningTimer: 7.5,
+        lightningHazards: [],
+        hazardTimer: 6.5,
+        invulnTimer: 0,
         shipSpawnTimer: 1.4,
         oilSpawnTimer: 9.5,
         mode: "menu",
@@ -2177,6 +2209,54 @@
           s.shake = Math.max(s.shake, 3.2);
           s.lightningTimer = Math.max(4.5, 11 - s.wave * 1.4) + Math.random() * 4;
         }
+      }
+
+      // Environmental Storm Hazard Zones (readable telegraph -> fair strike with i-frames)
+      s.invulnTimer = Math.max(0, s.invulnTimer - dt);
+      if (this.mode === "playing" && s.keeper && s.wave >= 2) {
+        // Gentle storm wind push during heavy gales
+        const windPush = Math.sin(this.elapsedTime * 0.8) * (s.wave - 1) * 3.5;
+        s.keeper.offsetX = Math.max(
+          s.keeper.minOffsetX,
+          Math.min(s.keeper.maxOffsetX, s.keeper.offsetX + windPush * dt)
+        );
+
+        s.hazardTimer -= dt;
+        if (s.hazardTimer <= 0 && s.lightningHazards.length < 2) {
+          s.lightningHazards.push({
+            offsetX: -82 + Math.random() * 168,
+            radius: 18,
+            duration: 1.5,
+            timer: 1.5,
+          });
+          s.hazardTimer = Math.max(3.8, 7.5 - s.wave * 0.7);
+        }
+
+        const activeHazards = [];
+        for (const hz of s.lightningHazards) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            const hx = s.lampX + hz.offsetX;
+            const hy = horizonY + 8;
+            s.lightningFlash = 0.9;
+            s.shake = Math.max(s.shake, 6);
+            this._spawnBurst(hx, hy, 14, "#ffe066", 120, 90);
+            const dist = Math.abs(s.keeper.offsetX - hz.offsetX);
+            if (dist <= hz.radius && s.invulnTimer <= 0) {
+              s.hull = Math.max(0, s.hull - 1);
+              s.invulnTimer = 1.4;
+              this.audio.playCrash();
+              s.floatingTexts.push(new FloatingText(hx, hy - 24, "-1 HULL (STRIKE!)", "#ff6b5c"));
+              this._renderHullIcons();
+              if (s.hull <= 0) {
+                this._triggerGameOver();
+              }
+            }
+          } else {
+            activeHazards.push(hz);
+          }
+        }
+        s.lightningHazards = activeHazards;
       }
       this._updateHud();
     }
